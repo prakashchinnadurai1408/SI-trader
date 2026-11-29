@@ -41,7 +41,7 @@ def ollama(path, payload=None):
 
 
 def installed_models():
-    saved = ["profile:" + row["id"] for row in profiles() if row["hasKey"]]
+    saved = ["profile:" + row["id"] for row in profiles() if row["hasKey"] and not row.get("configurationError")]
     try:
         local = [entry["name"] for entry in ollama("/api/tags")["models"]]
     except ValueError:

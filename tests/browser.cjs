@@ -86,6 +86,53 @@ const assert = require('node:assert/strict');
     assert(await page.getByRole('button',{name:'Test model',exact:true}).isEnabled());
     await page.getByRole('button',{name:'Test model',exact:true}).click();
     await page.getByText('Model responded successfully.',{exact:true}).waitFor();
+    const savedProfile={id:'a'.repeat(32),provider:'nvidia',label:'Fixture saved',model:'z-ai/glm-5.3-flash',endpoint:'https://integrate.api.nvidia.com/v1',hasKey:true,configurationError:''};
+    await page.route('**/api/models',route=>route.fulfill({json:{models:['fixture'],profiles:[savedProfile],providers:[
+      {id:'claude',label:'Claude',endpoint:'https://api.anthropic.com/v1'},
+      {id:'nvidia',label:'NVIDIA',endpoint:savedProfile.endpoint},
+      {id:'openai',label:'OpenAI',endpoint:'https://api.openai.com/v1'},
+      {id:'custom',label:'Custom',endpoint:''}
+    ],error:''}}));
+    await page.getByRole('button',{name:'Refresh connections',exact:true}).click();
+    let catalogueRequests=0,saveRequests=0;
+    page.on('request',r=>{if(r.url().endsWith('/api/provider-models'))catalogueRequests++;if(r.url().endsWith('/api/llm-save'))saveRequests++;});
+    await page.getByRole('button',{name:'Load available models',exact:true}).click();
+    await page.locator('#connection-feedback').filter({hasText:'Enter an API key'}).waitFor();
+    assert.equal(catalogueRequests,0);
+    await page.locator('#provider').selectOption('nvidia');
+    await page.locator('#connection-label').fill('New fixture');
+    await page.locator('#connection-model').fill(savedProfile.model);
+    await page.locator('#api-key').fill('fixture-only-key');
+    let releaseCatalogue;
+    const cataloguePending=new Promise(resolve=>releaseCatalogue=resolve);
+    await page.route('**/api/provider-models',async route=>{await cataloguePending;await route.fulfill({status:503,json:{error:'Fixture catalogue unavailable.'}});});
+    const catalogueStarted=page.waitForRequest('**/api/provider-models');
+    await page.getByRole('button',{name:'Load available models',exact:true}).click();
+    await catalogueStarted;
+    assert(await page.locator('#connection-model').isDisabled());
+    assert(await page.locator('[data-action=edit-connection]').isDisabled());
+    releaseCatalogue();
+    await page.locator('#connection-feedback').filter({hasText:'Fixture catalogue unavailable.'}).waitFor();
+    assert(await page.locator('#connection-model').isEnabled());
+    assert(await page.locator('[data-action=edit-connection]').isEnabled());
+    assert.equal(await page.locator('#api-key').inputValue(),'fixture-only-key');
+    await page.locator('#connection-model').fill('nvidia');
+    await page.getByRole('button',{name:'Save connection',exact:true}).click();
+    await page.locator('#connection-feedback').filter({hasText:'exact model ID'}).waitFor();
+    assert.equal(saveRequests,0);
+    await page.locator('[data-action=edit-connection]').click();
+    assert.equal(await page.locator('#api-key').inputValue(),'');
+    await page.unroute('**/api/provider-models');
+    await page.route('**/api/provider-models',async route=>{
+      const payload=route.request().postDataJSON();
+      assert.equal(payload.id,savedProfile.id);assert.equal(payload.apiKey,'');
+      await route.fulfill({json:{models:[savedProfile.model]}});
+    });
+    await page.getByRole('button',{name:'Load available models',exact:true}).click();
+    await page.locator('#connection-feedback').filter({hasText:'1 provider models loaded'}).waitFor();
+    assert.equal(await page.locator('#provider-model-options option').getAttribute('value'),savedProfile.model);
+    assert.equal(await page.locator('#api-key').inputValue(),'');
+    await page.screenshot({path:'test-results/llm-connections.png',fullPage:true});
     await page.goto(urls.hosted);
     await page.getByText('Hosted workspace · operator sign-in',{exact:true}).waitFor();
     assert(!await page.getByText('Local demo.',{exact:false}).count());
