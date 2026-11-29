@@ -22,7 +22,7 @@ const state = {
   parameterPreview: null, parameterSymbol: "", parameterReportMessage: "", preferParameterPreview: false,
   replayInputs: {bundleId: "", decision: "", isin: ""}, replayResult: null, replayMessage: "", replayError: false,
   monthlyInputs: {start: "", end: "", capital: 1000000, includeAI: false, testPriceInputs: false, bundleId: ""}, monthlyResult: null, monthlyFeedback: "", monthlyError: false,
-  providers: [], profiles: [], connectionDraft: {}, providerModels: [],
+  providers: [], profiles: [], connectionDraft: {}, providerModels: [], connectionMessage: "", connectionError: false,
   models: [], modelDraft: "", modelTest: null, lab: null, labResult: null, labSymbol: "", labHorizon: 10, committee: null, committeeHoldings: "", evidence: null, fullCatalogue: null, watchlist: null, researchProposal: null, researchObjective: "", plan: null, tab: "home", snapshot: null, syncing: false, brokerError: "",
   view: "signin", busy: false,
   halted: sessionStorage.getItem("si-trader-halted") === "true",
@@ -183,6 +183,7 @@ function llmConfig() {
       ${feedback()}
     </form>
     <form class="card stack" id="cloud-connection">
+      <fieldset ${state.busy ? "disabled" : ""} style="border:0;padding:0;margin:0;min-width:0;display:contents">
       <h2>${state.connectionDraft.id ? "Edit connection" : "Add model connection"}</h2>
       <p class="note">A test sends a short prompt. Cloud strategy runs send research evidence to the selected provider. API keys are encrypted in the server's configured private storage.</p>
       <label for="provider">Provider</label>
@@ -204,14 +205,17 @@ function llmConfig() {
         <button type="button" class="secondary" data-action="provider-models" ${state.busy ? "disabled" : ""}>Load available models</button>
         ${state.connectionDraft.id ? '<button type="button" class="secondary" data-action="new-connection">Add another connection</button>' : ""}
       </div>
+      <p id="connection-feedback" class="message ${state.connectionError ? 'error' : ''}" role="${state.connectionError ? 'alert' : 'status'}">${escapeHtml(state.connectionMessage)}</p>
+      </fieldset>
     </form>
     <section class="card stack">
       <h2>Saved connections</h2>
+      ${state.busy ? `<p role="status" class="note">${escapeHtml(state.message || "An operation is in progress. Controls will be restored when it finishes.")}</p>` : ""}
       ${state.profiles.length ? gridTable(["Connection", "Provider", "Model", "Key", "Actions"], state.profiles.map(item => [
         escapeHtml(item.label), escapeHtml(state.providers.find(p => p.id === item.provider)?.label || item.provider),
-        escapeHtml(item.model), item.hasKey ? "Saved and encrypted" : "Key missing",
-        `<div class="actions"><button class="secondary" data-action="edit-connection" data-id="${escapeHtml(item.id)}">Edit</button>
-        <button class="secondary" data-action="test-connection" data-id="${escapeHtml(item.id)}" ${state.busy || !item.hasKey ? "disabled" : ""}>Test</button>
+        escapeHtml(item.model) + (item.configurationError ? `<p class="error">${escapeHtml(item.configurationError)}</p>` : ""), item.hasKey ? "Saved and encrypted" : "Key missing",
+        `<div class="actions"><button class="secondary" data-action="edit-connection" data-id="${escapeHtml(item.id)}" ${state.busy ? "disabled" : ""}>Edit</button>
+        <button class="secondary" data-action="test-connection" data-id="${escapeHtml(item.id)}" ${state.busy || !item.hasKey || item.configurationError ? "disabled" : ""}>Test</button>
         <button class="secondary" data-action="delete-key" data-id="${escapeHtml(item.id)}" ${state.busy || !item.hasKey ? "disabled" : ""}>Delete key</button>
         <button class="secondary" data-action="delete-connection" data-id="${escapeHtml(item.id)}" ${state.busy ? "disabled" : ""}>Delete connection</button></div>`,
       ]), "") : '<p class="note">Save a cloud connection above. Ollama models appear in the available models list.</p>'}
@@ -964,22 +968,30 @@ async function request(path, body) {
 }
 
 async function directRequest(path, body) {
-  const response = await fetch(path, {
-    method: "POST",
-    headers: body === undefined ? {} : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const result = await response.json();
-  if (response.status === 401 && state.hosted && path !== "/api/auth/login") {
-    state.view = "signin";
-    state.snapshot = null;
-    render();
-  }
-  if (!response.ok) throw new Error((result.error || "The request failed.") + (result.requestId ? " Reference: " + result.requestId : ""));
-  return result;
+  const controller = path === "/api/provider-models" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 25000) : null;
+  let response;
+  try {
+    response = await fetch(path, {
+      method: "POST", signal: controller?.signal,
+      headers: body === undefined ? {} : {"Content-Type": "application/json"},
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const result = await response.json();
+    if (response.status === 401 && state.hosted && path !== "/api/auth/login") {
+      state.view = "signin"; state.snapshot = null; render();
+    }
+    if (!response.ok) throw new Error((result.error || "The request failed.") + (result.requestId ? " Reference: " + result.requestId : ""));
+    return result;
+  } catch (error) {
+    if (controller?.signal.aborted) throw new Error("Model listing timed out after 25 seconds. Retry or enter the exact model ID.");
+    throw error;
+  } finally { if (timer) clearTimeout(timer); }
+
 }
 
 app.addEventListener("input", event => {
+  if (event.target.form?.id === "cloud-connection" && event.target.name !== "apiKey") state.connectionDraft[event.target.name] = event.target.value;
   if (event.target.form?.id.startsWith("workspace-")) state.workspaceInputs[event.target.name] = event.target.type === "checkbox" ? event.target.checked : event.target.type === "number" ? Number(event.target.value) : event.target.value;
   if (event.target.id === "research-objective") state.researchObjective = event.target.value;
   if (event.target.id === "committee-holdings") state.committeeHoldings = event.target.value;
@@ -993,9 +1005,11 @@ app.addEventListener("input", event => {
 
 app.addEventListener("change", event => {
   if (event.target.id === "provider") {
+    if (state.busy) return;
+    state.connectionMessage = "";
     state.providerModels = [];
     state.connectionDraft = {...state.connectionDraft, provider: event.target.value, hasKey: false,
-      label: document.querySelector("#connection-label").value, model: document.querySelector("#connection-model").value,
+      label: document.querySelector("#connection-label").value, model: "",
       endpoint: state.providers.find(item => item.id === event.target.value)?.endpoint || ""};
     render();
   }
@@ -1187,17 +1201,26 @@ app.addEventListener("submit", async event => {
     state.connectionDraft = {...state.connectionDraft, provider: payload.provider,
       label: payload.label, model: payload.model, endpoint: payload.endpoint};
     if (state.connectionDraft.id) payload.id = state.connectionDraft.id;
+    const providerNames = state.providers.flatMap(item => [item.id.toLowerCase(),item.label.toLowerCase()]);
+    if (providerNames.includes(payload.model.trim().toLowerCase()) && payload.model.trim().toLowerCase() !== "custom") {
+      const enteredKey = payload.apiKey;
+      state.connectionMessage = "Enter an exact model ID, not the provider name. Use Load available models to choose one.";
+      state.connectionError = true; render(); document.querySelector("#api-key").value = enteredKey;
+      return;
+    }
     document.querySelector("#api-key").value = "";
     state.busy = true;
+    state.connectionMessage = "Saving connection…"; state.connectionError = false; render();
     try {
       const saved = await request("/api/llm-save", payload);
       payload.apiKey = "";
       state.connectionDraft = {};
+      state.connectionMessage = ""; state.connectionError = false;
       state.modelDraft = "profile:" + saved.id;
       await loadModels();
       show("Connection saved. Select Test model to verify access, then Save model to use it for strategies.");
     } catch (error) {
-      show(error.message, true);
+      state.connectionMessage = error.message; state.connectionError = true;
     } finally {
       payload.apiKey = "";
       state.busy = false;
@@ -1378,33 +1401,42 @@ app.addEventListener("click", async event => {
       break;
     case "provider-models": {
       if (state.busy) break;
-      const form = document.querySelector("#cloud-connection");
-      const payload = Object.fromEntries(new FormData(form));
+      const payload = Object.fromEntries(new FormData(document.querySelector("#cloud-connection")));
       if (state.connectionDraft.id) payload.id = state.connectionDraft.id;
-      state.connectionDraft = {...state.connectionDraft, provider: payload.provider, label: payload.label,
-        model: payload.model, endpoint: payload.endpoint};
-      document.querySelector("#api-key").value = "";
+      state.connectionDraft = {...state.connectionDraft, provider: payload.provider, label: payload.label, model: payload.model, endpoint: payload.endpoint};
+      const saved = state.profiles.find(item => item.id === payload.id);
+      const sameEndpoint = (a,b) => String(a || "").trim().replace(/\/+$/, "") === String(b || "").trim().replace(/\/+$/, "");
+      const reusableKey = saved?.hasKey && saved.provider === payload.provider && sameEndpoint(saved.endpoint,payload.endpoint);
+      if (!payload.apiKey?.trim() && !reusableKey) {
+        state.connectionMessage = "Enter an API key for this provider and URL, or click Edit on a saved connection to use its encrypted key.";
+        state.connectionError = true; render(); break;
+      }
       state.busy = true;
+      state.connectionMessage = "Loading provider models…"; state.connectionError = false;
+      render();
       try {
         const result = await request("/api/provider-models", payload);
         state.providerModels = result.models;
-        show(result.models.length + " provider models loaded. Choose a model in Model ID.");
-      } catch (error) { show(error.message, true); }
+        state.connectionMessage = result.models.length + " provider models loaded. Choose an exact Model ID.";
+      } catch (error) { state.connectionMessage = error.message; state.connectionError = true; }
       finally {
-        const enteredKey = payload.apiKey;
-        payload.apiKey = "";
-        state.busy = false;
-        render();
-        document.querySelector("#api-key").value = enteredKey;
+        const enteredKey = payload.apiKey; payload.apiKey = "";
+        const sameDraft = (state.connectionDraft.id || undefined) === payload.id && state.connectionDraft.provider === payload.provider && sameEndpoint(state.connectionDraft.endpoint,payload.endpoint);
+        state.busy = false; render();
+        if (sameDraft && state.view === "llm") document.querySelector("#api-key").value = enteredKey;
       }
       break;
     }
     case "new-connection":
+      if (state.busy) break;
+      state.connectionMessage = ""; state.connectionError = false;
       state.providerModels = [];
       state.connectionDraft = {};
       show();
       break;
     case "edit-connection": {
+      if (state.busy) break;
+      state.connectionMessage = ""; state.connectionError = false;
       const id = event.target.closest("[data-id]").dataset.id;
       state.providerModels = [];
       state.connectionDraft = {...state.profiles.find(item => item.id === id)};

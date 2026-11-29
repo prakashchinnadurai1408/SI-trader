@@ -104,7 +104,8 @@ def connection():
 def profiles():
     with connection() as conn:
         return [dict(id=row["id"], provider=row["provider"], label=row["label"], model=row["model"],
-                     endpoint=row["endpoint"], hasKey=bool(row["secret"])) for row in conn.execute("SELECT * FROM profiles ORDER BY label, id")]
+                     endpoint=row["endpoint"], hasKey=bool(row["secret"]),
+                     configurationError=profile_error(row)) for row in conn.execute("SELECT * FROM profiles ORDER BY label, id")]
 
 
 def validate_endpoint(value):
@@ -116,6 +117,36 @@ def validate_endpoint(value):
     return value.rstrip("/")
 
 
+def provider_endpoint(provider, value):
+    endpoint = validate_endpoint(value)
+    host = urlsplit(endpoint).hostname
+    if provider != "custom":
+        for identifier, spec in PROVIDERS.items():
+            if identifier != provider and spec[1] and urlsplit(spec[1]).hostname == host:
+                raise ValueError(f"This API base URL belongs to {spec[0]}. Select {spec[0]} as Provider, or use the selected provider's API URL.")
+    return endpoint
+
+
+def validate_model_id(model):
+    if not isinstance(model, str) or not model.strip() or "@" in model or any(char.isspace() for char in model.strip()):
+        raise ValueError("Enter the exact provider model ID, not an email or description.")
+    generic = {key for key in PROVIDERS if key != "custom"}
+    generic.update(spec[0].casefold() for key, spec in PROVIDERS.items() if key != "custom")
+    if model.strip().casefold() in generic:
+        raise ValueError("Enter an exact model ID, not the provider name. Use Load available models to choose one.")
+
+
+def profile_error(row):
+    try:
+        if row["provider"] not in PROVIDERS:
+            return "Choose a supported provider."
+        provider_endpoint(row["provider"], row["endpoint"])
+        validate_model_id(row["model"])
+    except ValueError as error:
+        return str(error)
+    return ""
+
+
 def save_profile(payload):
     provider = payload.get("provider")
     if not isinstance(provider, str) or provider not in PROVIDERS:
@@ -125,10 +156,11 @@ def save_profile(payload):
         raise ValueError("Enter a connection name and exact model ID.")
     if "@" in model or any(char.isspace() for char in model.strip()):
         raise ValueError("Model ID must be the provider's model identifier, such as z-ai/glm-5.3-flash. Enter a descriptive name in Connection name.")
+    validate_model_id(model)
     endpoint = payload.get("endpoint") or PROVIDERS[provider][1]
     if not isinstance(endpoint, str):
         raise ValueError("Enter an API base URL.")
-    endpoint = validate_endpoint(endpoint)
+    endpoint = provider_endpoint(provider, endpoint)
     secret = payload.get("apiKey", "")
     if not isinstance(secret, str) or len(secret) > 8192 or any(ord(c) < 32 for c in secret):
         raise ValueError("Enter a valid API key.")
@@ -171,6 +203,9 @@ def chat(identifier, payload):
         row = conn.execute("SELECT * FROM profiles WHERE id=?", (identifier,)).fetchone()
     if row is None or not row["secret"]:
         raise ValueError("The model connection or its API key was deleted. Configure it again.")
+    issue = profile_error(row)
+    if issue:
+        raise ValueError("Edit this saved connection: " + issue)
     key = protect(row["secret"], decrypt=True).decode()
     if "@" in row["model"]:
         raise ValueError("This connection has an email address in Model ID. Edit it and choose a provider model.")
@@ -284,7 +319,7 @@ def provider_models(payload):
     provider = payload.get("provider")
     if not isinstance(provider, str) or provider not in PROVIDERS:
         raise ValueError("Choose a provider.")
-    endpoint = validate_endpoint(payload.get("endpoint") or PROVIDERS[provider][1])
+    endpoint = provider_endpoint(provider, payload.get("endpoint") or PROVIDERS[provider][1])
     key = payload.get("apiKey") or ""
     if not isinstance(key, str) or any(ord(char) < 32 for char in key):
         raise ValueError("Enter a valid API key.")
@@ -314,8 +349,16 @@ def provider_models(payload):
             raise ValueError("The provider returned no available model IDs.")
         return {"models": models}
     except HTTPError as error:
+        if error.code in (408, 504):
+            raise ProviderTimeout("Provider model listing timed out. Retry, or enter an exact model ID from the provider console.") from None
+        if error.code in (429, 500, 502, 503):
+            raise ProviderUnavailable(f"Provider model listing is temporarily unavailable (HTTP {error.code}). Retry later or enter an exact model ID.") from None
         raise ValueError(f"Model listing returned HTTP {error.code}. Check the endpoint and key, or enter the model ID from your provider console.") from None
+    except (TimeoutError, URLError) as error:
+        if isinstance(error, TimeoutError) or isinstance(getattr(error, "reason", None), TimeoutError):
+            raise ProviderTimeout("Provider model listing timed out after 20 seconds. Retry, or enter an exact model ID from the provider console.") from None
+        raise ProviderUnavailable("Could not connect to the provider model catalogue. Check the connection or enter its exact model ID.") from None
     except (OSError, http.client.HTTPException):
-        raise ValueError("Could not retrieve the provider model list. Retry or enter its exact model ID.") from None
+        raise ProviderUnavailable("Could not retrieve the provider model list. Retry or enter its exact model ID.") from None
     except (KeyError, TypeError, json.JSONDecodeError):
-        raise ValueError("Provider model listing has an unsupported format. Enter the exact model ID from its console.") from None
+        raise ProviderUnavailable("Provider model listing has an unsupported format. Enter the exact model ID from its console.") from None
