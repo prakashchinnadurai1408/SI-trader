@@ -77,6 +77,15 @@ const assert = require('node:assert/strict');
     await page.getByRole('button',{name:'Calculate Greeks & Monte Carlo',exact:true}).click();
     await page.getByText('vegaPerVolPoint',{exact:true}).waitFor();
     assert(await page.locator('audio,video').count() === 0);
+
+    await page.unroute('**/api/models');
+    await page.getByRole('button',{name:'LLM Configuration',exact:true}).click();
+    await page.locator('#llm-model').selectOption('fixture');
+    await page.getByRole('button',{name:'Test model',exact:true}).click();
+    await page.getByRole('alert').filter({hasText:'Fixture provider timeout.'}).waitFor();
+    assert(await page.getByRole('button',{name:'Test model',exact:true}).isEnabled());
+    await page.getByRole('button',{name:'Test model',exact:true}).click();
+    await page.getByText('Model responded successfully.',{exact:true}).waitFor();
     await page.goto(urls.hosted);
     await page.getByText('Hosted workspace · operator sign-in',{exact:true}).waitFor();
     assert(!await page.getByText('Local demo.',{exact:false}).count());

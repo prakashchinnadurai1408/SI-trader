@@ -9,6 +9,7 @@ from .config.parameter_catalogue import RoleType
 from .data.nse_market import load_nifty100
 from .full_catalogue import MARKET_FACTORS, passes, readiness
 from .strategy_builder import agent
+from .research_jobs import progress
 
 RISK_ROLES = {RoleType.FILTER, RoleType.VETO}
 SCENARIOS = {
@@ -120,7 +121,45 @@ def checked_list(payload, key, allowed, cap):
     return list(dict.fromkeys(values))
 
 
-def review_agents(frame, evidence, records, model, objective, holdings, quantitative_context=None, acquisition_context=None):
+def _resolve_models(models, role):
+    """Resolve the model(s) for a committee role.
+
+    models can be:
+      - a string: all roles use that single model
+      - a dict with keys "maker"/"checker"/"umpire"/"default":
+        each value is a string (single model) or list (fallback chain)
+    Returns a string or list for the given role.
+    """
+    if isinstance(models, str):
+        return models
+    if isinstance(models, dict):
+        role_model = models.get(role)
+        if role_model is None:
+            role_model = models.get("default")
+        if role_model is None:
+            raise ValueError(f"No model configured for committee role '{role}'.")
+        return role_model
+    raise ValueError("models must be a string or a dict with maker/checker/umpire keys.")
+
+
+def validate_committee_models(models, available):
+    available = set(available)
+    def checked(value, role):
+        chain = value if isinstance(value, list) else [value]
+        if not 1 <= len(chain) <= 3 or any(not isinstance(item, str) or not item for item in chain):
+            raise ValueError(f"Choose one to three models for {role}.")
+        normalized = ["profile:"+item if "profile:"+item in available else item for item in chain]
+        if any(item not in available for item in normalized):
+            raise ValueError(f"Choose an available model for {role} in LLM Configuration.")
+        return normalized if isinstance(value, list) else normalized[0]
+    if isinstance(models, str):
+        return checked(models, "the committee")
+    if not isinstance(models, dict) or any(key not in ("maker", "checker", "umpire", "default") for key in models):
+        raise ValueError("Provide model, or models with maker/checker/umpire settings.")
+    return {role: checked(_resolve_models(models, role), role) for role in ("maker", "checker", "umpire")}
+
+
+def review_agents(frame, evidence, records, models, objective, holdings, quantitative_context=None, acquisition_context=None):
     holdings = held_symbols(holdings)
     universe, details, risk, catalogue = shortlist_context(frame, evidence, records, holdings)
     context = {
@@ -134,7 +173,8 @@ def review_agents(frame, evidence, records, model, objective, holdings, quantita
     if not universe and not details:
         return {**empty_review(evidence), "outsideUniverseHoldings": holdings}
 
-    maker = agent(model, (
+    progress("Maker agent research", agentRole="Maker")
+    maker = agent(_resolve_models(models, "maker"), (
         "You are Maker. Propose up to six research candidates from candidate_symbols, or an empty list. "
         "Use supplied observed price, liquidity and score data, and treat the objective as a preference. "
         "A candidate can be a research idea despite missing data. Never interpret missing input as a pass or predict profits."
@@ -145,7 +185,8 @@ def review_agents(frame, evidence, records, model, objective, holdings, quantita
     known_holdings = [symbol for symbol in holdings if symbol in details]
     # Checker gets all proposed names and all observed holdings, including failed risk screens.
     checker_scope = list(dict.fromkeys([*proposed, *known_holdings]))
-    checker = agent(model, (
+    progress("Checker agent research", agentRole="Checker")
+    checker = agent(_resolve_models(models, "checker"), (
         "You are Checker. Identify credible downside scenarios and say which Maker candidates to avoid in "
         "this research ranking. Choose scenario codes from the supplied list. Flag held names for manual exit review "
         "when warranted by observed evidence. The app already blocks investment on missing evidence. "
@@ -167,7 +208,8 @@ def review_agents(frame, evidence, records, model, objective, holdings, quantita
 
     allowed = [symbol for symbol in proposed if symbol not in avoided and not reject]
     reviewable = list(dict.fromkeys([*exit_review, *(symbol for symbol in known_holdings if risk[symbol]["failed"])]))
-    umpire = agent(model, (
+    progress("Umpire agent research", agentRole="Umpire")
+    umpire = agent(_resolve_models(models, "umpire"), (
         "You are Umpire. Reconcile Maker and Checker. Rank research priorities only from surviving_candidates. "
         "You may prioritize none. Assign integer research weights from 1 to 10 percent per name. "
         "Keep rejected names out. Select held names for manual review only from exit_review_candidates. "
@@ -219,7 +261,7 @@ def empty_review(evidence):
     }
 
 
-def build_committee(model, objective, holdings, quant_scenario=None):
+def build_committee(models, objective, holdings, quant_scenario=None):
     from .evidence_hunter import gap_plan, hunt
     from .quantitative import scenario
     frame, market = load_nifty100()
@@ -233,5 +275,5 @@ def build_committee(model, objective, holdings, quant_scenario=None):
     acquisition_context = {"note": acquisition["note"], "attempts": [
         {key: item[key] for key in ("source", "status", "validation")} for item in acquisition["attempts"]
     ]} if acquisition else {"status": "All parameter evidence already validated"}
-    result = review_agents(frame, evidence, records, model, objective, holdings, quantitative, acquisition_context)
+    result = review_agents(frame, evidence, records, models, objective, holdings, quantitative, acquisition_context)
     return {**result, "acquisitionPlan": gap_plan(evidence), "quantitativeContext": quantitative, "evidenceHunt": acquisition}

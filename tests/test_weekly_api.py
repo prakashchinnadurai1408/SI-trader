@@ -114,6 +114,26 @@ class WeeklyAPI(unittest.TestCase):
         self.assertEqual(status,400)
         self.assertIn("credentials",result["error"])
 
+    def test_merged_paper_broker_orders_preserve_halt_and_do_not_reset_on_reconnect(self):
+        self.assertEqual(self.request("/api/broker/connect", {})[0],200)
+        order={"symbol":"TEST099","action":"BUY","quantity":1,"price":100}
+        with patch("nifty100_weekly.nifty100_adapter.broker.paper_adapter.fire_webhooks") as notifications:
+            status,fill=self.request("/api/broker/place-order",order)
+        self.assertEqual(status,200)
+        self.assertEqual(fill["filled_quantity"],1)
+        self.request("/api/broker/connect", {})
+        self.assertEqual(len(self.request("/api/broker/orders",{})[1]["orders"]),1)
+        self.server.workspace.dispatch({"action":"halt"})
+        self.assertEqual(self.request("/api/broker/place-order",order)[0],400)
+        self.assertEqual(len(self.request("/api/broker/orders",{})[1]["orders"]),1)
+
+    def test_nonpaper_execution_and_invalid_quantities_are_not_enabled_by_merge(self):
+        self.assertEqual(self.request("/api/broker/connect", {"platform":"zerodha_kite"})[0],400)
+        self.request("/api/broker/connect", {})
+        for bad in ({"quantity":-1},{"quantity":True},{"price":float("nan")},{"action":123}):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.request("/api/broker/place-order", {"symbol":"TEST099","price":100,"quantity":1,**bad})[0],400)
+
     def test_quant_scenario_endpoint(self):
         status, result = self.request("/api/quant-scenario", {"spot":100,"strike":100,"volatilityPct":20})
         self.assertEqual(status,200)
