@@ -5,6 +5,7 @@ from ctypes import wintypes
 import json
 import os
 from pathlib import Path
+import socket
 import sqlite3
 import re
 import http.client
@@ -26,6 +27,8 @@ PROVIDERS = {
     "kimi": ("Kimi", "https://api.moonshot.ai/v1", "openai"),
     "custom": ("Custom OpenAI-compatible", "", "openai"),
 }
+
+PROVIDER_TIMEOUT = 600
 
 
 class ProviderUnavailable(ValueError):
@@ -238,6 +241,43 @@ def chat(identifier, payload):
         raise ProviderUnavailable("The AI provider connection was interrupted. Retry once, or test/select another model in LLM Configuration.") from None
     except (KeyError, TypeError, json.JSONDecodeError):
         raise ValueError("Provider returned an unsupported response format.") from None
+
+
+def chat_with_fallback(models, payload):
+    """Try a list of model identifiers in order; return on first success.
+
+    models: list of profile identifiers (strings). If a single string is
+    passed, it is treated as a one-element list.
+    payload: same dict passed to chat() (messages, format, options).
+
+    Returns the chat result dict from the first model that succeeds.
+    Raises ValueError listing all failures if every model fails.
+    """
+    if isinstance(models, str):
+        models = [models]
+    if not isinstance(models, list) or not models:
+        raise ValueError("chat_with_fallback requires a non-empty list of model identifiers.")
+
+    if len(models) > 3 or any(not isinstance(item, str) or not item.strip() for item in models):
+        raise ValueError("Choose one to three valid fallback model identifiers.")
+    errors = []
+    for identifier in models:
+        try:
+            progress("Trying configured fallback model", fallbackModel=identifier)
+            if identifier.startswith("profile:"):
+                return chat(identifier[8:], payload)
+            if re.fullmatch(r"[a-f0-9]{32}", identifier):
+                return chat(identifier, payload)
+            from .ai_strategy import ollama
+            return ollama("/api/chat", {**payload, "model": identifier})
+        except ValueError as exc:
+            errors.append(exc)
+    detail = "; ".join(str(error) for error in errors)
+    if all(isinstance(error, ProviderTimeout) for error in errors):
+        raise ProviderTimeout("All configured fallback models timed out. " + detail)
+    if any(isinstance(error, ProviderUnavailable) for error in errors):
+        raise ProviderUnavailable("Configured fallback models were unavailable. " + detail)
+    raise ValueError("All configured fallback models failed: " + detail)
 
 
 def provider_models(payload):

@@ -7,7 +7,7 @@ import os
 from urllib.parse import urlsplit
 from time import perf_counter
 
-from .llm_connections import chat, profiles, provider_timeout
+from .llm_connections import chat, profiles, provider_timeout, ProviderTimeout, ProviderUnavailable
 from .research_jobs import progress
 
 
@@ -32,8 +32,10 @@ def ollama(path, payload=None):
         if response.status != 200:
             raise ValueError(f"Ollama returned HTTP {response.status}. Check that the selected model is installed.")
         return json.load(response)
+    except TimeoutError:
+        raise ProviderTimeout(f"Ollama did not respond within {timeout} seconds. Check the local service or choose another model.") from None
     except (OSError, http.client.HTTPException):
-        raise ValueError("Ollama did not respond in time. Check that it is running or try a smaller model.") from None
+        raise ProviderUnavailable("Could not connect to Ollama. Check the local service or choose another model.") from None
     finally:
         connection.close()
 

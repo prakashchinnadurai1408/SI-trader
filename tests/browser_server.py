@@ -19,6 +19,8 @@ from nifty100_weekly.nifty100_adapter.web_app import create_server
 from nifty100_weekly.nifty100_adapter.llm_connections import ProviderTimeout
 
 if __name__ == "__main__":
+    patch("nifty100_weekly.nifty100_adapter.web_app.installed_models", return_value=["fixture"]).start()
+    patch("nifty100_weekly.nifty100_adapter.web_app.test_model", side_effect=[ProviderTimeout("Fixture provider timeout. Choose another model."), {"model":"fixture","elapsedMs":10}]).start()
     root = Path(os.environ["SI_TRADER_LLM_HOME"])
     root.mkdir(parents=True, exist_ok=True)
     frame = pd.DataFrame([{"symbol": "TEST", "close": 100., "daily_turnover_crore": 100.}])
