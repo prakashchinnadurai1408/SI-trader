@@ -35,10 +35,10 @@ TILTS = {
 }
 
 
-def agent(models, instructions, evidence, schema):
+def agent(models, instructions, evidence, schema, *, context_window=4096, max_output=450):
     payload = {
         "stream": False, "think": False, "format": schema,
-        "options": {"temperature": 0.2, "num_ctx": 4096, "num_predict": 450},
+        "options": {"temperature": 0.2, "num_ctx": context_window, "num_predict": max_output},
         "messages": [
             {"role": "system", "content": instructions},
             {"role": "user", "content": json.dumps(evidence, allow_nan=False)},
@@ -49,7 +49,7 @@ def agent(models, instructions, evidence, schema):
     else:
         response = ollama("/api/chat", {
             "model": models, "stream": False, "think": False, "format": schema,
-            "options": {"temperature": 0.2, "num_ctx": 4096, "num_predict": 450},
+            "options": payload["options"],
             "messages": payload["messages"],
         })
     try:

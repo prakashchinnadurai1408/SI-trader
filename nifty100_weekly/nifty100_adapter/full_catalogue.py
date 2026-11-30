@@ -207,6 +207,8 @@ def passes(key, role, value):
     if key in RATES:
         return True
     definition = PARAMETERS[key]
+    if key == "promoter_pledging_pct":
+        return value <= definition.default_value
     if key in THRESHOLDS:
         return ((definition.min_value is None or value >= definition.min_value)
                 and (definition.max_value is None or value <= definition.max_value))
