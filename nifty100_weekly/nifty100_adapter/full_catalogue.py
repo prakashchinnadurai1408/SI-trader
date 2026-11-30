@@ -14,6 +14,7 @@ from .data.catalogue_evidence import local_evidence, observation, ownership_data
 from .data.nse_market import MARKET_TIME, load_nifty100
 from .data.provider_sources import consolidate, load_sources
 from .data.public_research import collect_public_records
+from .data.price_research import collect_price_records
 from .strategy_builder import agent
 from .research_jobs import progress
 
@@ -32,10 +33,13 @@ NATIVE = {key: column for key, column in {
     "price_momentum_weekly": "price_momentum_weekly",
     "liquidity_floor": "daily_turnover_crore",
 }.items() if key in PARAMETERS}
+PRICE_RETURNS = {"price_momentum_weekly", "price_momentum_monthly", "price_momentum_yearly"}
 NUMERIC_ROLES = {RoleType.SCORE, RoleType.MARKET_DIAL}
 
 
 def contract(key, parameter):
+    if key in PRICE_RETURNS:
+        return "finite unadjusted close change percent, at least -100; corporate actions may distort it"
     if key in RATES:
         return "percentage from 0 to 100"
     if key in ("promoter_holding_pct", "promoter_pledging_pct"):
@@ -61,6 +65,8 @@ def contract(key, parameter):
 
 def valid_value(key, role, value):
     number = type(value) in (int, float)
+    if key in PRICE_RETURNS:
+        return number and -100 <= value < float("inf")
     if key in RATES or key in ("promoter_holding_pct", "promoter_pledging_pct"):
         return number and 0 <= value <= 100
     if key in THRESHOLDS:
@@ -83,15 +89,32 @@ def native_records(frame, members, day, cutoff):
             value = float(getattr(row, column))
             if pd.notna(value) and abs(value) != float("inf"):
                 records[key][row.symbol] = observation(row.symbol, value, day, "NSE cash-market bhavcopy")
+    # Liquidity is a relative turnover rank within the current Nifty 100, not a
+    # claim that all its constituents belong to a midcap index.
+    turnover = frame.set_index("symbol")["daily_turnover_crore"]
+    usable = turnover[turnover.notna() & (turnover >= 0) & (turnover < float("inf"))]
+    if len(usable) == 100:
+        records["midcap_liquidity_score"] = {symbol: {
+            **observation(symbol, float(rank * 100), day, "NSE cash-market bhavcopy"),
+            "method": "Turnover percentile within current Nifty 100; average rank for ties",
+        } for symbol, rank in usable.rank(pct=True).items()}
+    price_records, price_feeds = collect_price_records(frame, day)
+    records.update(price_records)
+    frame.attrs["research_price_feeds"] = price_feeds
 
-    def fetch(loader):
+    def fetch(spec):
+        name, loader = spec
         try:
-            return loader(members, day, cutoff)
+            bundle = loader(members, day, cutoff)
+            count = sum(map(len, bundle.values()))
+            return bundle, {"name": name, "status": "Retrieved" if count else "No dated observations", "observations": count}
         except (OSError, ValueError, KeyError, TypeError):
-            return {}
+            return {}, {"name": name, "status": "Fetch or validation failed", "observations": 0}
 
     with ThreadPoolExecutor(max_workers=2) as executor:
-        pe, ownership = executor.map(fetch, (pe_data, ownership_data))
+        (pe, pe_status), (ownership, ownership_status) = executor.map(fetch,
+            (("NSE security P/E and industry comparison", pe_data), ("NSE promoter shareholding", ownership_data)))
+    frame.attrs["research_price_feeds"].extend([pe_status, ownership_status])
     records["pe_ratio_vs_sector"] = {
         row["symbol"]: {**row, "value": row["value"]["relative_pe"]}
         for row in pe.get("pe_ratio_vs_sector", [])
@@ -135,9 +158,12 @@ def readiness(frame, market, provider_path=None, now=None):
     parameters = []
     for key, parameter in PARAMETERS.items():
         expected = {"*"} if key in MARKET_FACTORS else set(members)
-        fresh = records[key]
+        fresh = {symbol: record for symbol, record in records[key].items()
+                 if valid_value(key, parameter.role_type, record["value"])}
+        native_invalid = len(records[key]) - len(fresh)
+        records[key] = fresh
         stale = 0
-        invalid = 0
+        invalid = native_invalid
         candidates = defaultdict(list)
         conflicts = 0
         for item in imported.get(key, []):
@@ -172,7 +198,8 @@ def readiness(frame, market, provider_path=None, now=None):
     return {
         "ready": complete == len(PARAMETERS) and not errors,
         "complete": complete, "total": len(PARAMETERS), "market": market,
-        "parameters": parameters, "providerConfigured": bool(path or manifest), "errors": errors, "sourceFeeds": [*public_feeds, *feeds],
+        "parameters": parameters, "providerConfigured": bool(path or manifest), "errors": errors,
+        "sourceFeeds": [*frame.attrs.get("research_price_feeds", []), *public_feeds, *feeds],
     }, records
 
 

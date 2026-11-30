@@ -6,7 +6,7 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
-from .catalogue_evidence import actions_data, announcements_data, observation
+from .catalogue_evidence import actions_data, announcements_data, deals_data, observation
 from .nse_market import MARKET_TIME, download
 
 SEBI_RSS = "https://www.sebi.gov.in/sebirss.xml"
@@ -28,6 +28,11 @@ def exchange_actions(members, day, cutoff):
             value = True if key == "corporate_actions" else newest["subject"]
             result[key][item["symbol"]] = {**item, "asOf": newest["ex_date"], "value": value}
     return result
+
+
+def exchange_deals(members, day, cutoff):
+    return {"bulk_block_deals": {item["symbol"]: {**item, "value": True,
+        "details": item["value"]} for item in deals_data(members, day, cutoff)["bulk_block_deals"]}}
 
 
 def regulator_announcements(members, day, cutoff):
@@ -62,6 +67,7 @@ def regulator_announcements(members, day, cutoff):
 PUBLIC_FEEDS = [
     ("NSE corporate disclosures", exchange_disclosures),
     ("NSE corporate actions", exchange_actions),
+    ("NSE bulk and block deals", exchange_deals),
     ("SEBI announcements", regulator_announcements),
 ]
 

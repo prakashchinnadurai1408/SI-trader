@@ -116,6 +116,11 @@ def load_nifty100(today=None):
     if not snapshot:
         raise ValueError("The NSE reports contained no matching Nifty 100 prices across both sessions.")
     frame = pd.DataFrame(snapshot).sort_values("symbol")
+    frame.attrs["nse_instruments"] = tuple(instruments)
+    frame.attrs["nse_price_history"] = {key[1]: [
+        {"date": session_day.isoformat(), "close": prices[key][0]}
+        for session_day, prices in reversed(sessions) if key in prices
+    ] for key in instruments}
     return frame, {
         "source": "NSE cash-market bhavcopy",
         "asOf": latest_day.isoformat(),

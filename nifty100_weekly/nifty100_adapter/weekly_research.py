@@ -14,7 +14,9 @@ def weekly_candidates(frame, coverage, records):
         for row in coverage["parameters"]
         if row["ready"] and PARAMETERS[row["key"]].role_type == RoleType.SCORE
     }
-    if universe.empty or not weights:
+    # Turnover establishes tradability; it cannot be the sole return-ranking
+    # signal when all price/fundamental evidence is unavailable.
+    if universe.empty or not (set(weights) - {"midcap_liquidity_score"}):
         return [], {}, rejected
 
     factors = pd.DataFrame({
