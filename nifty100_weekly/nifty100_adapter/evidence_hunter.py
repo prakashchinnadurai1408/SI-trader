@@ -20,6 +20,32 @@ FALLBACKS = [
     ("RBI releases", "https://www.rbi.org.in/pressreleases_rss.xml"),
     ("PIB releases", "https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=1"),
 ]
+AUTOMATED = {
+    "price_momentum_weekly", "price_momentum_monthly", "price_momentum_yearly",
+    "liquidity_floor", "midcap_liquidity_score", "historical_price_series",
+    "pe_ratio_vs_sector", "promoter_holding_pct", "company_news", "corporate_actions",
+    "regulator_announcements", "bulk_block_deals", "corporate_action_dividends",
+}
+REQUIREMENTS = {
+    "f_score": "Two comparable financial periods with profitability, cash flow, leverage, liquidity and share-count fields; calculate the nine F-score tests",
+    "altman_z_score": "Dated working capital, retained earnings, EBIT, assets, liabilities, sales and market equity; apply an issuer-appropriate Z-score formula",
+    "roe_trend": "Comparable equity and earnings history with period dates and a documented trend scoring policy",
+    "earnings_trend": "Comparable reported earnings periods and a documented growth scoring policy",
+    "promoter_pledging_pct": "Current issuer pledge percentage with the promoter-share denominator explicitly defined",
+    "ownership_breakdown": "Current shareholding categories including promoter, government, institutions, mutual funds and individuals",
+    "debt_equity_ratio": "Dated debt and equity totals from the same reporting period",
+    "interest_coverage": "Dated EBIT and interest expense from the same period",
+    "cash_flow_positive": "Operating cash flow from a dated statement; do not substitute net earnings",
+    "cost_vs_edge_check": "Independently tested expected edge plus broker-specific commissions, taxes, slippage and available liquidity",
+    "stt_rate_equity": "Verified tax schedule applicable to this instrument and transaction type",
+    "stcg_tax_rate": "Verified capital-gains schedule and the applicable investor/holding-period assumptions",
+    "brokerage_rate": "The connected broker's actual account tariff",
+    "asm_gsm_surveillance": "Current complete surveillance lists and matching issuer identity; absence from an incomplete feed is not clearance",
+    "legal_cases_directors": "Dated case records matched to directors and an explicit severity policy; missing cases are not a clean check",
+    "legal_cases_company_promoters": "Dated case records matched to company/promoter identity and an explicit severity policy",
+    "auditor_resignations": "Dated issuer auditor-change filings; no headline alone can establish absence of a resignation",
+    "credit_rating_changes": "Dated agency rating actions with previous rating, new rating and outlook",
+}
 
 
 def gap_plan(coverage):
@@ -28,12 +54,22 @@ def gap_plan(coverage):
         definition = PARAMETERS[item["key"]]
         source = PARAMETER_TO_DATA_SOURCE.get(item["key"])
         critical = definition.role_type in (RoleType.FILTER, RoleType.VETO)
+        automated = item["key"] in AUTOMATED
+        if item["ready"]:
+            stage, action = "Validated", "Current evidence validated"
+        elif item["invalid"] or item["conflicts"]:
+            stage, action = "Validation blocked", "Resolve conflicting/invalid observations"
+        elif item["available"]:
+            stage, action = "Partial coverage", "Acquire valid observations for the remaining issuer identities; partial coverage is not full acceptance"
+        elif automated:
+            stage, action = "Connected source unavailable", "Retry the structured source and check the connector result below; pages alone do not replace its fields"
+        else:
+            stage, action = "Connector / extraction required", REQUIREMENTS.get(item["key"],
+                "Connect dated issuer-specific evidence with a documented extraction/scoring policy matching the value contract")
         rows.append({**item, "sourceName": source.source_name if source else definition.source,
             "endpoint": source.api_endpoint if source else "", "refresh": definition.refresh_schedule,
             "priority": 1 if critical else 2 if definition.role_type == RoleType.SCORE else 3,
-            "nextAction": "Current evidence validated" if item["ready"] else
-                "Resolve conflicting/invalid observations" if item["invalid"] or item["conflicts"] else
-                "Retrieve dated issuer/primary-source evidence and normalize to the required value contract",
+            "nextAction": action, "stage": stage, "automatedConnector": automated,
             "credentialRequired": bool(source and source.requires_auth),
             "credentialConfigured": bool(source and source.api_key_env_var and os.environ.get(source.api_key_env_var)),
         })
@@ -103,7 +139,12 @@ def hunt(payload, initial=None):
             except ValueError:
                 ai_error = "AI prioritization unavailable; source retrieval and the risk-first work queue are retained."
     return {"market": market, "complete": coverage["complete"], "total": len(plan), "parameters": plan,
+            "partial": sum(0 < row["available"] < row["expected"] for row in plan),
+            "missing": sum(not row["available"] for row in plan),
+            "connectorConfigured": coverage.get("providerConfigured", False), "coverageErrors": coverage.get("errors", []),
+            "automatedConnectors": sum(row["automatedConnector"] for row in plan),
             "attempts": attempts, "blockers": list({row["source"]: row for row in blocked}.values()),
             "sourceFeeds": coverage["sourceFeeds"], "priorityMethod": priority_method, "aiError": ai_error,
             "probeSymbol": symbol, "tradeEligible": False,
-            "note": "A fetched page is a candidate source, not verified coverage. No observations or risk clearances are fabricated."}
+            "note": "Coverage is calculated from validated structured observations across the current universe. "
+                    "Directory probes below cover one issuer only and never increase coverage. Missing risk evidence remains unknown."}

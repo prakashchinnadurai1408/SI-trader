@@ -481,15 +481,19 @@ function watchlistView() {
 function hunterPanel() {
   const hunt = state.evidenceHunter || state.committee?.evidenceHunt;
   return `<section class="card desk-feeds"><div class="desk-card-header"><h2>Evidence hunter · all 48 parameters</h2></div>
-    <p class="desk-copy">Refresh existing connectors, probe alternate primary sources in parallel, and prioritize missing risk evidence. Retrieved pages require dated field extraction before they count as coverage.</p>
+    <p class="desk-copy">Refresh structured market and disclosure connectors for the current Nifty 100. AI prioritizes gaps; it cannot create unavailable financial facts or clear missing risk checks.</p>
     <div class="actions desk-copy"><button data-action="hunt-evidence" ${state.busy ? "disabled" : ""}>Hunt missing evidence</button>
     <button class="secondary" data-action="tab" data-tab="lab">Open Greeks &amp; Monte Carlo</button></div>
-    ${hunt ? `<p class="desk-copy"><strong>${hunt.complete}/${hunt.total} parameters fully covered</strong> · ${escapeHtml(hunt.priorityMethod)} · probes use ${escapeHtml(hunt.probeSymbol)}, not all 100 constituents.</p>
+    ${hunt ? `<p class="desk-copy"><strong>${hunt.complete}/${hunt.total} parameters fully covered</strong> · ${count(hunt.partial || 0)} partially covered · ${count(hunt.missing ?? hunt.total-hunt.complete)} without accepted observations.</p>
+    <p class="desk-copy note">Full coverage requires the expected current stock or market observations. Monthly/yearly price changes use unadjusted closes, not total returns or ROI predictions. History summaries identify their available window.</p>
+    ${hunt.coverageErrors?.map(message => `<p class="desk-copy error">${escapeHtml(message)}</p>`).join("") || ""}
     ${hunt.aiError ? `<p class="desk-copy note">${escapeHtml(hunt.aiError)}</p>` : ""}
+    ${hunt.sourceFeeds?.length ? gridTable(["Structured connector", "Retrieval / validation", "Observations"], hunt.sourceFeeds.map(item => [escapeHtml(item.name),escapeHtml(item.status),count(item.observations || 0)]), "") : ""}
+    <details class="desk-copy"><summary>Source discovery probes · ${escapeHtml(hunt.probeSymbol)} only</summary>
     ${gridTable(["Source", "Retrieval", "Evidence validation"], hunt.attempts.map(item => [
-      `<a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.source)}</a>`, escapeHtml(item.status), escapeHtml(item.validation)]), "")}
+      `<a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.source)}</a>`, escapeHtml(item.status), escapeHtml(item.validation)]), "")}</details>
     <details class="desk-copy"><summary>All 48 acquisition tasks and blockers</summary>
-    ${gridTable(["Parameter", "Role", "Coverage", "Source", "Next action"], hunt.parameters.map(item => [escapeHtml(item.label), escapeHtml(item.role), `${item.available}/${item.expected}`, escapeHtml(item.sourceName), escapeHtml(item.nextAction)]), "")}
+    ${gridTable(["Parameter", "Stage", "Coverage", "Required value", "Next action"], hunt.parameters.map(item => [escapeHtml(item.label), escapeHtml(item.stage || item.role), `${item.available}/${item.expected}`, escapeHtml(item.contract || "Dated source-backed observation"), escapeHtml(item.nextAction)]), "")}
     ${hunt.blockers.map(item => `<p>${escapeHtml(item.source)}: ${escapeHtml(item.reason)}</p>`).join("")}</details>` : ""}</section>`;
 }
 

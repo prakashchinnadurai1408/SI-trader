@@ -8,6 +8,8 @@ import math
 import os
 from pathlib import Path
 import re
+import io
+from zipfile import ZipFile, BadZipFile
 from urllib.parse import urlencode, urlsplit
 
 from ..ai_parameters import PARAMETERS, availability
@@ -58,7 +60,21 @@ def observation(symbol, value, stamp, source):
 
 def pe_data(members, day, cutoff):
     url = f"{ARCHIVES}/content/equities/peDetail/PE_{day:%d%m%y}.csv"
-    rows = read_rows(download(url, 400_000), ("SYMBOL", "SYMBOL P/E"))
+    try:
+        raw = download(url, 400_000)
+        rows = list(read_rows(raw, ("SYMBOL", "SYMBOL P/E")))
+    except (OSError, ValueError):
+        # The daily press archive also publishes security-wise P/E reports.
+        url = f"{ARCHIVES}/archives/equities/bhavcopy/pr/PR{day:%d%m%y}.zip"
+        try:
+            with ZipFile(io.BytesIO(download(url, 5_000_000))) as bundle:
+                names = [item for item in bundle.infolist()
+                         if item.filename.rsplit('/', 1)[-1].upper() == f"PE{day:%d%m%y}.CSV"]
+                if len(names) != 1 or names[0].file_size > 1_000_000:
+                    raise ValueError("NSE press archive has no bounded security P/E report.")
+                rows = list(read_rows(bundle.read(names[0]), ("SYMBOL", "SYMBOL P/E")))
+        except BadZipFile:
+            raise ValueError("NSE press archive is not a ZIP report.") from None
     pe = {}
     for row in rows:
         symbol = row["SYMBOL"].strip()
