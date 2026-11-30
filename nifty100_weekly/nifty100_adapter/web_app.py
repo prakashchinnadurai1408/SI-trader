@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 from .deployment import Runtime, Sessions
 from .research_jobs import ResearchJobs, JobBusy
+from .strategy_reviews import StrategyReviews, ROUTES as REVIEW_ROUTES
 from .evidence_hunter import hunt
 from .quantitative import scenario
 
@@ -272,8 +273,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if not self.authenticated():
                 self.send_json(401, {"error": "Sign in to continue."})
                 return
+            owner = sha256((self.server.sessions.token(self.headers.get("Cookie")) if self.server.runtime.hosted else "local").encode()).hexdigest()
             if self.path == "/api/workspace":
-                self.send_json(200, self.server.workspace.dispatch(payload))
+                result=self.server.workspace.dispatch(payload)
+                self.send_json(200, self.server.strategy_reviews.capture(owner,self.path,payload,result))
                 return
             if self.path == "/api/auth/logout":
                 self.server.sessions.logout(self.headers.get("Cookie"))
@@ -284,13 +287,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 route, body = payload.get("route"), payload.get("body")
                 server = self.server
                 job = server.research_jobs.start(owner, route, body, payload.get("requestId"),
-                    lambda: execute_research(server, route, body))
+                    lambda: execute_research(server, route, body, owner))
                 self.send_json(202, job)
                 return
             if self.path == "/api/research-jobs/status":
                 self.send_json(200, self.server.research_jobs.status(owner, payload.get("id")))
                 return
-            self._dispatch(payload)
+            if self.path in REVIEW_ROUTES or self.path == '/api/strategy-review':
+                status,result=execute_research(self.server,self.path,payload,owner)
+                self.send_json(status,result)
+            else:
+                self._dispatch(payload)
         except JobBusy as error:
             self.send_json(429, {"error": str(error)})
         except ProviderUnavailable as error:
@@ -305,6 +312,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def _dispatch(self, payload):
         try:
+            if self.path == '/api/strategy-review':
+                models=validate_committee_models(payload.get('models',payload.get('model')),installed_models())
+                self.send_json(200,self.server.strategy_reviews.review(self.review_owner,payload.get('runId'),models))
+                return
             if self.path == "/api/evidence-hunt":
                 self.send_json(200, hunt(payload))
             elif self.path == "/api/quant-scenario":
@@ -734,15 +745,21 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_error(404)
 
 
-def execute_research(server, route, body):
+def execute_research(server, route, body, owner='local'):
     # Reuse validated dispatch without keeping a browser socket or credentials in the worker.
     handler = object.__new__(DashboardHandler)
     handler.server, handler.path = server, route
+    handler.review_owner = owner
     captured = []
     handler.send_json = lambda status, result, headers=None: captured.append((status, result))
     handler.send_error = lambda status: captured.append((status, {"error": "Unknown research operation."}))
     handler._dispatch(body)
-    return captured[0] if captured else (500, {"error": "Research did not return a result."})
+    if not captured:
+        return 500, {"error": "Research did not return a result."}
+    status,result=captured[0]
+    if status==200:
+        result=server.strategy_reviews.capture(owner,route,body,result)
+    return status,result
 
 
 class DashboardServer(ThreadingHTTPServer):
@@ -768,6 +785,7 @@ def create_server(host="127.0.0.1", port=8765, runtime=None):
     server.runtime = runtime
     server.sessions = Sessions()
     server.research_jobs = ResearchJobs()
+    server.strategy_reviews = StrategyReviews()
     server.broker_adapter = None
     server.broker_lock = RLock()
     server.price_registry = PriceRegistry()
