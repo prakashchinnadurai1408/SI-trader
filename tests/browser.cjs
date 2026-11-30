@@ -80,6 +80,24 @@ const assert = require('node:assert/strict');
     await page.getByText('vegaPerVolPoint',{exact:true}).waitFor();
     assert(await page.locator('audio,video').count() === 0);
 
+    if (!await page.getByRole('button',{name:'Three-agent review',exact:true}).isVisible())
+      await page.getByText('Research & execution',{exact:true}).click();
+    await page.getByRole('button',{name:'Three-agent review',exact:true}).click();
+    await page.locator('#committee-holdings').fill('TEST000');
+    await page.getByRole('button',{name:'Run three-agent review',exact:true}).click();
+    await page.getByRole('alert').filter({hasText:'Fixture Checker provider timeout.'}).waitFor();
+    assert(await page.getByRole('button',{name:'Run three-agent review',exact:true}).isEnabled());
+    assert.equal(await page.locator('#committee-evidence-audit').count(),0);
+    await page.getByRole('button',{name:'Run three-agent review',exact:true}).click();
+    await page.getByText('Three-agent review complete. Evidence references verified.',{exact:true}).waitFor();
+    await page.getByText('Evidence used by Maker, Checker and Umpire',{exact:true}).click();
+    await page.getByText('Maker · 12 checked evidence references',{exact:true}).waitFor();
+    await page.getByText('Checker · 3 checked evidence references',{exact:true}).waitFor();
+    await page.getByText('Umpire · 3 checked evidence references',{exact:true}).waitFor();
+    await page.getByText('48/48 catalogue parameters checked',{exact:false}).waitFor();
+    assert(await page.locator('#committee-evidence-audit').innerText().then(text=>text.includes('legal_cases_directors')));
+    await page.screenshot({path:'test-results/committee-evidence.png',fullPage:true});
+
     await page.unroute('**/api/models');
     await page.getByRole('button',{name:'LLM Configuration',exact:true}).click();
     await page.locator('#llm-model').selectOption('fixture');

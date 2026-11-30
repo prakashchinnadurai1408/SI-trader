@@ -479,7 +479,8 @@ function watchlistView() {
 }
 
 function hunterPanel() {
-  const hunt = state.evidenceHunter || state.committee?.evidenceHunt;
+  const hunt = state.tab === "committee" && state.committee?.evidenceHunt
+    ? state.committee.evidenceHunt : state.evidenceHunter || state.committee?.evidenceHunt;
   return `<section class="card desk-feeds"><div class="desk-card-header"><h2>Evidence hunter · all 48 parameters</h2></div>
     <p class="desk-copy">Refresh structured market and disclosure connectors for the current Nifty 100. AI prioritizes gaps; it cannot create unavailable financial facts or clear missing risk checks.</p>
     <div class="actions desk-copy"><button data-action="hunt-evidence" ${state.busy ? "disabled" : ""}>Hunt missing evidence</button>
@@ -606,6 +607,7 @@ function committeeView() {
     <div class="desk-copy">${feedback()}</div>
     ${result ? `<div class="builder-result">
       <p class="desk-copy"><strong>${result.complete}/${result.total} parameters complete</strong> · NSE ${escapeHtml(result.market.asOf)}</p>
+      ${result.skipReason ? `<p class="desk-copy note">${escapeHtml(result.skipReason)}</p>` : ""}
       ${result.dataErrors.map(error => `<p class="desk-copy error">${escapeHtml(error)}</p>`).join("")}
       ${result.quantitativeContext ? `<p class="desk-copy note">Quantitative inputs: ${escapeHtml(result.quantitativeContext.kind || result.quantitativeContext.status)}. Missing or hypothetical inputs give no stock risk clearance.</p>` : ""}
       <p class="desk-copy"><strong>Maker shortlist</strong> · ${list(result.maker)}</p>
@@ -619,6 +621,17 @@ function committeeView() {
       ${gridTable(["Stock", "Review reason", "Known failures"], result.reviewExits.map(item =>
         [escapeHtml(item.symbol), escapeHtml(item.reason), list(item.knownFailures)]), "No held stocks flagged.")}
       ${result.outsideUniverseHoldings.length ? `<p class="desk-copy note">Outside current Nifty 100 coverage: ${list(result.outsideUniverseHoldings)}.</p>` : ""}
+      ${result.evidenceAudit ? `<details class="desk-copy" id="committee-evidence-audit"><summary>Evidence used by Maker, Checker and Umpire</summary>
+        <p>${count(result.evidenceAudit.parametersEvaluated)}/48 catalogue parameters checked · snapshot ${escapeHtml(result.evidenceAudit.snapshotHash.slice(0,12))}. References are checked against the evidence supplied to each role.</p>
+        ${result.evidenceAudit.agents.map(role => `<h3>${escapeHtml(role.role)} · ${count(role.references.length)} checked evidence references</h3>
+          ${gridTable(["Stock", "Parameter", "Observed value", "Observation date", "Source"], role.references.map(ref => [
+            escapeHtml(ref.symbol), escapeHtml(ref.parameter), escapeHtml(typeof ref.value === "object" ? JSON.stringify(ref.value) : String(ref.value)), escapeHtml(ref.asOf),
+            [ref.source, ...(ref.sources || []).map(source => source.source)].filter((source,index,all) => source && all.indexOf(source) === index).map(source => /^https:\/\//i.test(source)
+              ? `<a href="${escapeHtml(source)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source)}</a>` : escapeHtml(source)).join("<br>"),
+          ]), "No observed references for this scope.")}`).join("")}
+        ${gridTable(["Research priority", "Missing risk evidence"], result.researchPriorities.map(item => [escapeHtml(item.symbol),list(item.missing_risk_keys || [])]), "")}
+        <p class="note">A checked reference proves that the observation was supplied and cited. It does not establish that the model's conclusion is correct or that a return will occur.</p>
+      </details>` : ""}
       <p class="desk-copy note">Weights are research priorities. They are not proposed order sizes.</p>
     </div>` : ""}
   </section>`;
@@ -1162,7 +1175,7 @@ app.addEventListener("submit", async event => {
     show("Maker, Checker and Umpire are reviewing in sequence. This may take a few minutes.");
     try {
       state.committee = await request("/api/research-committee", {model: config.model, objective: config.objective, holdings, quantScenario: state.quantResult?.inputs || null});
-      show("Three-agent review complete.");
+      show(state.committee.agentRunStatus === "skipped" ? state.committee.skipReason : "Three-agent review complete. Evidence references verified.");
     } catch (error) {
       show(error.message, true);
     } finally {

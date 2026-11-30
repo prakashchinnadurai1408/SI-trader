@@ -26,7 +26,27 @@ if __name__ == "__main__":
     frame = pd.DataFrame([{"symbol": "TEST", "close": 100., "daily_turnover_crore": 100.}])
     patch("nifty100_weekly.nifty100_adapter.web_workspace.load_nifty100", return_value=(frame, {"source": "Browser test fixture", "asOf": "2026-11-25"})).start()
     weekly_frame = pd.DataFrame([dict(symbol=f"TEST{i:03}", company_name=f"Fixture {i}", isin=f"FIXTURE{i}", close=100.+i,
-        daily_turnover_crore=100., price_momentum_daily=-1., price_momentum_weekly=-5.+i/10) for i in range(100)])
+        industry='Fixture industry', daily_turnover_crore=100., price_momentum_daily=-1., price_momentum_weekly=-5.+i/10) for i in range(100)])
+    patch("nifty100_weekly.nifty100_adapter.research_committee.load_nifty100", return_value=(weekly_frame, {"source":"Browser test fixture","asOf":"2026-11-25","covered":100,"universeSize":100,"unverifiedChecks":[]})).start()
+    checker_runs = [0]
+    def committee_agent(model, instructions, inputs, schema, **options):
+        references={symbol:spec['enum'][0] for symbol,spec in schema['properties']['evidence_refs']['properties'].items()}
+        if instructions.startswith('You are Maker'):
+            chosen = inputs['candidate_symbols'][:2]
+            return {'candidates':chosen,'evidence_refs':references}
+        if instructions.startswith('You are Checker'):
+            checker_runs[0] += 1
+            if checker_runs[0] == 1:
+                raise ProviderTimeout('Fixture Checker provider timeout. Retry the review.')
+            avoided=inputs['maker_candidates'][1:2]
+            held=inputs['holding_symbols'][:1]
+            return {'avoid':avoided,'review_exits':held,'scenarios':['drawdown'],'reject_strategy':False,
+                'evidence_refs':references}
+        chosen=inputs['surviving_candidates'][:1]
+        exits=inputs['exit_review_candidates'][:1]
+        return {'priorities':[{'symbol':symbol,'weight':8} for symbol in chosen],'review_exits':exits,
+            'evidence_refs':references}
+    patch("nifty100_weekly.nifty100_adapter.research_committee.agent", side_effect=committee_agent).start()
     patch("nifty100_weekly.nifty100_adapter.web_app.load_nifty100", return_value=(weekly_frame, {"source":"Browser test fixture","asOf":"2026-11-25","covered":100,"universeSize":100,"unverifiedChecks":[]})).start()
     patch("nifty100_weekly.nifty100_adapter.evidence_hunter.load_nifty100", return_value=(weekly_frame, {"source":"Browser test fixture","asOf":"2026-11-25","covered":100,"universeSize":100,"unverifiedChecks":[]})).start()
     patch("nifty100_weekly.nifty100_adapter.evidence_hunter.download", return_value=b"<html>Primary source candidate</html>").start()
