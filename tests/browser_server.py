@@ -55,7 +55,28 @@ if __name__ == "__main__":
     patch("nifty100_weekly.nifty100_adapter.full_catalogue.pe_data", return_value={}).start()
     patch("nifty100_weekly.nifty100_adapter.full_catalogue.ownership_data", return_value={}).start()
     patch("nifty100_weekly.nifty100_adapter.full_catalogue.collect_public_records", return_value=({},[])).start()
-    patch("nifty100_weekly.nifty100_adapter.web_app.generate_plan", side_effect=[ProviderTimeout("The AI provider timed out. Test/select another model in LLM Configuration."), {"basket":[{"symbol":"TEST099","price":199.,"weight":20,"rationale":"Fixture"}],"title":"Fixture","thesis":"Fixture"}]).start()
+    weekly_runs=[0]
+    def weekly_plan(*args,**kwargs):
+        weekly_runs[0]+=1
+        if weekly_runs[0]==1: raise ProviderTimeout("The AI provider timed out. Test/select another model in LLM Configuration.")
+        return {"basket":[{"symbol":"TEST099","price":199.,"weight":20,"rationale":"Fixture"}],"title":"Fixture","thesis":"Fixture"}
+    patch("nifty100_weekly.nifty100_adapter.web_app.generate_plan", side_effect=weekly_plan).start()
+    from tests.test_strategy_reviews import reviewer
+    optional_checker_runs=[0]
+    def optional_reviewer(model,instructions,inputs,schema,**options):
+        if instructions.startswith('You are Checker'):
+            optional_checker_runs[0]+=1
+            if optional_checker_runs[0]==1: raise ProviderTimeout('Fixture optional review timeout.')
+        return reviewer(model,instructions,inputs,schema,**options)
+    patch('nifty100_weekly.nifty100_adapter.strategy_reviews.agent',side_effect=optional_reviewer).start()
+    from nifty100_weekly.nifty100_adapter.strategy_lab import run_comparison as actual_comparison
+    def monthly_comparison(payload):
+        if not payload.get('run'): return actual_comparison(payload)
+        return {'readiness':{'ready':True,'issues':[],'start':payload['start'],'end':payload['end']},
+            'bundleId':'a'*64,'archived':False,'baselineGate':{'status':'Fixture'},'capital':payload['capital'],
+            'comparisons':[{'variant':variant,'baseline_net_cagr_pct':1,'challenger_net_cagr_pct':2,
+                'baseline_downside':{},'variant_downside':{}} for variant in ('monthly_defensive','monthly_sector_momentum')]}
+    patch('nifty100_weekly.nifty100_adapter.web_app.run_comparison',side_effect=monthly_comparison).start()
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
     cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())

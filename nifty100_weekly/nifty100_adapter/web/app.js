@@ -25,6 +25,7 @@ const state = {
   providers: [], profiles: [], connectionDraft: {}, providerModels: [], connectionMessage: "", connectionError: false,
   models: [], modelDraft: "", modelTest: null, lab: null, labResult: null, labSymbol: "", labHorizon: 10, committee: null, committeeHoldings: "", evidence: null, fullCatalogue: null, watchlist: null, researchProposal: null, researchObjective: "", plan: null, tab: "home", snapshot: null, syncing: false, brokerError: "",
   view: "signin", busy: false,
+  strategyReviews: {},
   halted: sessionStorage.getItem("si-trader-halted") === "true",
   broker: "Access to be confirmed", message: "", error: false,
 };
@@ -664,9 +665,9 @@ function validateMonthlyDates() {
   return !error;
 }
 
-async function generateMonthlyProposal() {
+async function generateMonthlyProposal(autoReview = true) {
   const objective = state.researchObjective.trim() || "Test a monthly Nifty 100 quality, momentum and low-volatility factor strategy.";
-  state.researchProposal = await request("/api/strategy-builder", {model: config.model, objective});
+  state.researchProposal = await request("/api/strategy-builder", {model: config.model, objective}, {autoReview});
   state.monthlyInputs.includeAI = true;
   state.preferParameterPreview = false;
   state.parameterReportMessage = "";
@@ -849,6 +850,43 @@ const arenaStrategies = {
   committee: "Nifty 100 three-agent research strategy",
 };
 
+const agentReviewTabs = new Set(["weekly","monthly","watchlist","full","workspace","lab"]);
+function reviewState(tab) {
+  return state.strategyReviews[tab] ||= {auto:false,runs:[],selected:"",result:null,error:"",status:""};
+}
+function strategyAgentOption(tab) {
+  if (!agentReviewTabs.has(tab)) return "";
+  const review=reviewState(tab), result=review.result;
+  return `<section class="card stack desk-builder" id="strategy-agent-option"><div class="desk-card-header"><h2>Three-agent strategy review</h2><span class="desk-tag">Optional</span></div>
+    <p>Maker develops the research case, Checker challenges it, and Umpire reconciles their conclusions using this strategy's saved result and cited evidence.</p>
+    <label class="check"><input id="strategy-agent-auto" type="checkbox" ${review.auto?"checked":""} ${state.busy||!config.model?"disabled":""}>Automatically add Maker, Checker &amp; Umpire to strategy runs</label>
+    <p class="note">Adds provider calls and may take several minutes. The review is advisory and follows the strategy result; it does not change paper fills. Historical reviews use their original result, without current data.</p>
+    ${!config.model?'<p class="note">Select a model in LLM Configuration to enable the review.</p>':""}
+    <label for="strategy-agent-run">Strategy result to review</label>
+    <select id="strategy-agent-run" ${state.busy||!review.runs.length?"disabled":""}><option value="">${review.runs.length?"Choose a strategy result":"Run a strategy first"}</option>${review.runs.map(run=>`<option value="${escapeHtml(run.id)}" ${review.selected===run.id?"selected":""}>${escapeHtml(run.label)}</option>`).join("")}</select>
+    <div class="actions"><button class="secondary" data-action="review-strategy-result" ${state.busy||!review.selected||!config.model?"disabled":""}>Run three-agent strategy review</button></div>
+    <p role="status">${escapeHtml(review.status)}</p>${review.error?`<p class="message error" role="alert">${escapeHtml(review.error)}</p>`:""}
+    ${result?`<div id="strategy-agent-result"><p><strong>${escapeHtml(result.strategy)}</strong> · snapshot ${escapeHtml(result.snapshotHash.slice(0,12))} · Research only</p>
+      <p>Maker focus: ${escapeHtml(result.maker.focus.join(", "))}</p>
+      <p>Checker issues: ${escapeHtml(result.checker.issues.join(", "))}. Excluded stocks: ${escapeHtml(result.checker.avoidSymbols.join(", ")||"None")}${result.checker.rejected?" · Strategy rejected":""}</p>
+      <p>Umpire: <strong>${escapeHtml(result.umpire.verdict)}</strong>. Research symbols: ${escapeHtml(result.umpire.researchSymbols.join(", ")||"None")}</p>
+      <details><summary>Strategy review evidence</summary>${result.agents.map(role=>`<h3>${escapeHtml(role.role)}</h3>${gridTable(["Reference","Result field","Evidence summary"],role.references.map(ref=>[escapeHtml(ref.id),escapeHtml(ref.path),escapeHtml(JSON.stringify(ref.value))]),"")}`).join("")}</details></div>`:""}
+  </section>`;
+}
+async function performStrategyReview(tab, runId) {
+  const review=reviewState(tab);
+  review.result=null; review.error=""; review.status="Maker, Checker and Umpire are reviewing the saved strategy result."; render();
+  try {
+    review.result=await requestRaw("/api/strategy-review",{runId,model:config.model});
+    review.status="Three-agent strategy review complete. Evidence references verified.";
+  } catch(error) {
+    review.error=error.message;
+    review.status="The strategy result is retained. Retry this review without rerunning the strategy.";
+  } finally {
+    if (state.tab===tab) { state.message=""; state.error=false; }
+  }
+}
+
 function arenaCommand(tab) {
   const toPct = value => Number.isFinite(value) ? value.toFixed(2) + "%" : "unmeasured";
   const strategy = arenaStrategies[tab];
@@ -930,6 +968,7 @@ function dashboard() {
         ${state.tab === "weekly" ? `<button class="${state.halted ? "secondary" : "danger"}" data-action="${state.halted ? "resume" : "halt"}">${state.halted ? "Reset kill switch" : "Kill switch"}</button>` : ""}
       </header>
       ${arenaReview(state.tab)}
+      ${strategyAgentOption(state.tab)}
       ${state.tab === "monthly" ? `<div class="desk-monthly">${builder()}${monthlyComparison()}${researchReplay()}${parameterRunPanel(state.researchProposal?.parameterRunReport)}</div>` :
         state.tab === "workspace" ? feedback() + workspaceView(state.workspace, state.workspaceInputs, state.busy, {escapeHtml,gridTable,cash,count,percent}) :
         state.tab === "portfolio" ? portfolio() : state.tab === "execution" ? executionView() :
@@ -959,8 +998,30 @@ function show(message = "", error = false) {
   render();
 }
 
-const backgroundResearch = new Set(["/api/strategy", "/api/strategy-builder", "/api/full-catalogue", "/api/research-committee", "/api/model-test", "/api/evidence-hunt"]);
-async function request(path, body) {
+const backgroundResearch = new Set(["/api/strategy", "/api/strategy-builder", "/api/full-catalogue", "/api/research-committee", "/api/model-test", "/api/evidence-hunt", "/api/strategy-review"]);
+async function request(path, body, options = {}) {
+  const tab=state.tab;
+  const primary=agentReviewTabs.has(tab) && ["/api/strategy","/api/strategy-builder","/api/watchlist","/api/full-catalogue","/api/monthly-comparison","/api/research-replay","/api/quant-diagnostics","/api/workspace"].includes(path)
+    && !(path==="/api/monthly-comparison"&&!body?.run) && !(path==="/api/workspace"&&!["load","arena","plan"].includes(body?.action));
+  if (primary) { const review=reviewState(tab); review.result=null; review.error=""; review.status="Waiting for the new strategy result."; }
+  let result;
+  try { result=await requestRaw(path,body); }
+  catch(error) { if(primary) reviewState(tab).status="Strategy run failed. Previously saved results can still be selected for review."; throw error; }
+  if (result.strategyReviewRuns?.length && agentReviewTabs.has(tab)) {
+    const review=reviewState(tab), selectedLabel=review.runs.find(run=>run.id===review.selected)?.label;
+    const incoming=result.strategyReviewRuns;
+    const previousSelection=review.selected;
+    review.runs=[...incoming,...review.runs.filter(old=>!incoming.some(run=>run.label===old.label))].slice(0,32);
+    review.selected=options.autoReview===false && review.runs.some(run=>run.id===previousSelection)
+      ? previousSelection : (incoming.find(run=>run.label===selectedLabel)||incoming[0]).id;
+    review.result=null; review.error=""; review.status="Strategy result ready for an optional three-agent review.";
+    if (review.auto && options.autoReview!==false) await performStrategyReview(tab,review.selected);
+  } else if (primary) {
+    reviewState(tab).status="No completed strategy result is available for review. Resolve the strategy's data checks first.";
+  }
+  return result;
+}
+async function requestRaw(path, body) {
   if (!backgroundResearch.has(path)) return directRequest(path, body);
   let job = await directRequest("/api/research-jobs", {route: path, body,
     requestId: crypto.randomUUID().replaceAll("-", "")});
@@ -1021,6 +1082,10 @@ app.addEventListener("input", event => {
 });
 
 app.addEventListener("change", event => {
+  if (event.target.id === "strategy-agent-auto") reviewState(state.tab).auto=event.target.checked;
+  if (event.target.id === "strategy-agent-run") {
+    const review=reviewState(state.tab); review.selected=event.target.value; review.result=null; review.error=""; review.status=""; render();
+  }
   if (event.target.id === "provider") {
     if (state.busy) return;
     state.connectionMessage = "";
@@ -1112,7 +1177,7 @@ app.addEventListener("submit", async event => {
         }
         state.monthlyFeedback = "Data checks passed. Generating and reviewing the AI proposal.";
         render();
-        await generateMonthlyProposal();
+        await generateMonthlyProposal(false);
         state.monthlyFeedback = "Comparing the AI proposal with the baseline on the same data and costs.";
         render();
       }
@@ -1306,6 +1371,14 @@ app.addEventListener("submit", async event => {
 app.addEventListener("click", async event => {
   const action = event.target.closest("[data-action]")?.dataset.action;
   switch (action) {
+    case "review-strategy-result": {
+      const tab=state.tab, review=reviewState(tab);
+      if (state.busy||!review.selected||!config.model) break;
+      state.busy=true;
+      try { await performStrategyReview(tab,review.selected); }
+      finally { state.busy=false; render(); }
+      break;
+    }
     case "hunt-evidence":
       if (state.busy) return;
       state.busy = true;
