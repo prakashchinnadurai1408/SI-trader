@@ -35,7 +35,12 @@ from .broker import (
 from .options import black_scholes, build_option_chain, payoff, implied_volatility
 from .realtime import PriceRegistry, intraday_scan
 from .tax import capital_gains_for_trades, Trade
+from .tax_pdf import build_statement_pdf
 from .webhooks import WebhookStore, fire_webhooks, deliver_webhook
+from .risk.execution_pipeline import OrderExecutionPipeline
+from .risk.budget_manager import BudgetManager, BudgetRules
+from .risk.kill_switch import KillSwitchManager, ComplianceGateEnforcer
+from .risk.stop_target_engine import StopTargetEngine
 
 ASSETS = Path(__file__).with_name("web")
 FILES = {
@@ -334,6 +339,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             elif self.path.startswith("/api/webhooks/"):
                 self._handle_webhooks_subpath(payload)
                 return
+            elif self.path.startswith("/api/execution/"):
+                self._handle_execution_subpath(payload)
                 return
             elif self.path == "/api/catalogue-evidence":
                 frame, market = load_nifty100()
@@ -662,6 +669,40 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_json(200, stmt.to_dict())
             return
 
+        if subpath == "pdf":
+            fy = payload.get("fy", "FY2025-26")
+            trades_raw = payload.get("trades", [])
+            if not isinstance(trades_raw, list):
+                raise ValueError("trades must be a list.")
+            trades = []
+            for t in trades_raw:
+                td = t.get("trade_date")
+                if isinstance(td, str):
+                    td = datetime.fromisoformat(td).date()
+                elif isinstance(td, date):
+                    pass
+                else:
+                    raise ValueError("trade_date required (YYYY-MM-DD).")
+                symbol = t.get("symbol")
+                if not isinstance(symbol, str) or not symbol:
+                    raise ValueError("symbol required.")
+                side = t.get("side", "BUY").upper()
+                if side not in ("BUY", "SELL"):
+                    raise ValueError("side must be BUY or SELL.")
+                quantity = int(t.get("quantity", 0))
+                price = float(t.get("price", 0))
+                brokerage = float(t.get("brokerage", 0))
+                trades.append(Trade(
+                    trade_date=td, symbol=symbol, side=side,
+                    quantity=quantity, price=price, brokerage=brokerage,
+                ))
+            stmt = capital_gains_for_trades(trades, fy)
+            pdf_bytes = build_statement_pdf(stmt)
+            self.send_payload(200, "application/pdf", pdf_bytes, {
+                "Content-Disposition": f'attachment; filename="capital_gains_{fy}.pdf"'
+            })
+            return
+
         self.send_error(404)
 
     def _handle_webhooks_subpath(self, payload):
@@ -714,6 +755,130 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
         self.send_error(404)
 
+    def _handle_execution_subpath(self, payload):
+        subpath = self.path[len("/api/execution/"):]
+        pipeline = self.server.execution_pipeline
+
+        if subpath == "status":
+            self.send_json(200, pipeline.get_execution_report())
+            return
+
+        if subpath == "place-order":
+            symbol = payload.get("symbol")
+            if not isinstance(symbol, str) or not symbol:
+                raise ValueError("Provide a valid symbol.")
+            action = OrderSide(payload.get("action", "BUY").upper())
+            entry_price = float(payload.get("entry_price", 0))
+            if entry_price <= 0:
+                raise ValueError("entry_price must be positive.")
+            stop_loss = payload.get("stop_loss")
+            stop_loss = float(stop_loss) if stop_loss is not None else None
+            target = payload.get("target")
+            target = float(target) if target is not None else None
+            current_cash = payload.get("current_cash")
+            current_cash = float(current_cash) if current_cash is not None else None
+            result = pipeline.execute_order(
+                symbol=symbol,
+                action=action,
+                entry_price=entry_price,
+                stop_loss=stop_loss,
+                target=target,
+                current_cash=current_cash,
+            )
+            self.send_json(200, result.to_dict())
+            return
+
+        if subpath == "kill-switch/status":
+            self.send_json(200, pipeline.kill_switch.get_status())
+            return
+
+        if subpath == "kill-switch/trigger":
+            reason = payload.get("reason", "Manual trigger via API")
+            triggered_by = payload.get("triggered_by", "manual")
+            daily_loss = float(payload.get("daily_loss", 0))
+            weekly_loss = float(payload.get("weekly_loss", 0))
+            pipeline.kill_switch.trigger(reason, triggered_by, daily_loss, weekly_loss)
+            self.send_json(200, {
+                "triggered": True,
+                "reason": reason,
+                "triggered_by": triggered_by,
+                "status": pipeline.kill_switch.get_status(),
+            })
+            return
+
+        if subpath == "kill-switch/reset":
+            resolved_by = payload.get("resolved_by", "operator")
+            pipeline.kill_switch.reset(resolved_by)
+            self.send_json(200, {
+                "reset": True,
+                "reset_by": resolved_by,
+                "status": pipeline.kill_switch.get_status(),
+            })
+            return
+
+        if subpath == "compliance-gates":
+            result = pipeline.gate_enforcer.check_all_gates()
+            self.send_json(200, {
+                "all_passed": result.all_passed,
+                "can_transition_to_real_money": result.can_transition_to_real_money,
+                "missing_gates": result.missing_gates,
+                "failed_gates": result.failed_gates,
+                "gates": {
+                    name: {
+                        "passed": g.passed,
+                        "evidence": g.evidence,
+                        "checked_at": g.checked_at,
+                        "checked_by": g.checked_by,
+                    }
+                    for name, g in result.gates.items()
+                },
+            })
+            return
+
+        if subpath == "compliance-gates/verify":
+            gate_name = payload.get("gate")
+            passed = payload.get("passed", True)
+            evidence = payload.get("evidence")
+            checked_by = payload.get("checked_by", "operator")
+            if not isinstance(gate_name, str) or not gate_name:
+                raise ValueError("Provide a gate name (backtest, paper_trading, compliance, risk, capital).")
+            ok = pipeline.gate_enforcer.verify_gate(gate_name, bool(passed), evidence, checked_by)
+            self.send_json(200, {
+                "gate": gate_name,
+                "passed": ok,
+                "evidence": evidence,
+            })
+            return
+
+        if subpath == "approve-live-order":
+            if pipeline.trading_mode != "PAPER":
+                self.send_json(200, {
+                    "approved": True,
+                    "message": "Already in REAL_MONEY mode.",
+                    "mode": pipeline.trading_mode,
+                })
+                return
+            ok = pipeline.approve_first_live_order()
+            self.send_json(200, {
+                "approved": ok,
+                "mode": pipeline.trading_mode,
+                "message": "First live order approved. Mode switched to REAL_MONEY." if ok else "Approval cancelled.",
+            })
+            return
+
+        if subpath == "set-mode":
+            mode = payload.get("mode", "PAPER").upper()
+            if mode not in ("PAPER", "REAL_MONEY"):
+                raise ValueError("mode must be 'PAPER' or 'REAL_MONEY'.")
+            pipeline.trading_mode = mode
+            self.send_json(200, {
+                "mode": pipeline.trading_mode,
+                "message": f"Trading mode set to {mode}.",
+            })
+            return
+
+        self.send_error(404)
+
 
 def execute_research(server, route, body):
     # Reuse validated dispatch without keeping a browser socket or credentials in the worker.
@@ -751,6 +916,14 @@ def create_server(host="127.0.0.1", port=8765, runtime=None):
     server.broker_adapter = None
     server.price_registry = PriceRegistry()
     server.webhook_store = WebhookStore()
+    # Initialize execution pipeline with paper broker adapter
+    paper_adapter = PaperBrokerAdapter(BrokerConfig(platform=BrokerPlatform.ZERODHA_KITE), webhook_store=server.webhook_store)
+    paper_adapter.connect()
+    server.broker_adapter = paper_adapter
+    server.execution_pipeline = OrderExecutionPipeline(
+        broker_adapter=paper_adapter,
+        trading_mode="PAPER",
+    )
     return server
 
 

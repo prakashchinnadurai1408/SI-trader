@@ -14,6 +14,7 @@ import logging
 from ._init_ import (
     BrokerConfig, OrderRequest, OrderResponse, OrderType,
     ProductType, OrderStatus, BrokerAdapter, Position,
+    Exchange, AssetClass,
 )
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,8 @@ class FenixAdapter(BrokerAdapter):
             payload = {
                 "broker": self.selected_broker,
                 "symbol": order.symbol,
+                "exchange": order.exchange.value,
+                "asset_class": order.asset_class.value,
                 "action": order.action.value,
                 "quantity": order.quantity,
                 "price": order.price or 0,
@@ -107,7 +110,8 @@ class FenixAdapter(BrokerAdapter):
                     filled_quantity=d.get("filled_quantity", 0),
                     average_price=d.get("average_price", 0.0),
                     brokerage=d.get("brokerage", 0.0),
-                    exchange=d.get("exchange", "NSE"),
+                    exchange=Exchange(d.get("exchange", "NSE")),
+                    asset_class=AssetClass(d.get("asset_class", "EQUITY")),
                     timestamp=d.get("timestamp", datetime.now().isoformat()),
                 )
             return OrderResponse(
