@@ -140,7 +140,7 @@ function strategyConfig() {
           <label>ROI price scenario (±%)<input name="scenarioMove" type="number" min=".1" max="25" step=".1" value="${escapeHtml(execution.scenarioMove)}" required></label>
         </div>
         <label class="check"><input type="checkbox" name="paperAuto" ${execution.paperAuto ? "checked" : ""}> Simulate fills automatically on every strategy run</label>
-        <p class="note">InvestRight cash sizes the simulation. Live order submission is disabled.</p>
+        <p class="note">Paper capital works without broker credentials. InvestRight cash requires API access and only sizes the simulation. Live order submission is disabled.</p>
       </section>
       <div class="actions">
         <button ${state.busy ? "disabled" : ""}>Save configuration</button>
@@ -381,6 +381,17 @@ function weekly() {
     <section class="card desk-run">
       <div><h2>Weekly AI strategy</h2><p>${config.model ? escapeHtml(modelLabel(config.model)) + " · " + escapeHtml(source) + " · " + (config.execution.paperAuto ? "Automatic paper fills" : "Preview only") : "Choose a model to run a paper strategy."}</p></div>
       <form id="strategy"><button ${state.busy || state.halted || !config.model ? "disabled" : ""}>${state.busy ? "Running strategy…" : "Run weekly strategy"}</button></form>
+      <form id="weekly-capital" class="stack">
+        <div class="form-grid">
+          <label for="weekly-funding">Capital source<select id="weekly-funding" name="funding" ${state.busy ? "disabled" : ""}>
+            <option value="paper" ${config.execution.funding === "paper" ? "selected" : ""}>Paper capital — no broker credentials</option>
+            <option value="broker" ${config.execution.funding === "broker" ? "selected" : ""}>InvestRight available cash — API credentials required</option>
+          </select></label>
+          <label for="weekly-paper-capital">Paper capital (₹)<input id="weekly-paper-capital" name="paperCapital" type="number" min="1" max="10000000000" step=".01" required value="${escapeHtml(config.execution.paperCapital)}" ${state.busy ? "disabled" : ""}></label>
+        </div>
+        <button class="secondary" ${state.busy ? "disabled" : ""}>Save capital settings</button>
+        <p class="note">Applies to your next weekly run. InvestRight cash requires API credentials in the SI-Trader server; signing in to the broker website does not connect its API. Saving does not run a strategy or create fills.</p>
+      </form>
       ${!config.model ? '<div class="actions"><button class="secondary" data-action="llm-config">Configure LLM</button></div>' : ""}
       ${state.halted ? '<p role="status">Weekly paper runs are paused. Select Reset kill switch to continue.</p>' : ""}
       ${plan ? `<p class="note">Maximum paper exposure after market dials · ${count(plan.maximumPaperExposurePct)}%</p>` : ""}
@@ -1334,6 +1345,18 @@ app.addEventListener("submit", async event => {
       localStorage.setItem("si-trader-strategy-config", JSON.stringify(config));
       show("Model saved for all strategy screens.");
     }
+  } else if (event.target.id === "weekly-capital" && !state.busy) {
+    const funding = form.get("funding");
+    const paperCapital = Number(form.get("paperCapital"));
+    if (!["paper", "broker"].includes(funding) || !Number.isFinite(paperCapital) || paperCapital <= 0 || paperCapital > 10000000000) {
+      show("Choose a capital source and a positive paper budget up to ₹10,000,000,000.", true);
+      return;
+    }
+    config = {...config, execution: {...config.execution, funding, paperCapital}};
+    localStorage.setItem("si-trader-strategy-config", JSON.stringify(config));
+    show(funding === "paper"
+      ? "Paper capital saved. The next weekly run uses this budget without broker credentials."
+      : "InvestRight cash selected. Configure the server API credentials before running.");
   } else if (event.target.id === "config" && !state.busy) {
     const objective = form.get("objective").trim();
     if (!objective) {

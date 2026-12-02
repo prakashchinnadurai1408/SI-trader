@@ -12,7 +12,13 @@ def broker_get(path):
     api_key = os.environ.get("INVESTRIGHT_API_KEY", "").strip()
     token = os.environ.get("INVESTRIGHT_ACCESS_TOKEN", "").strip()
     if not api_key or not token:
-        raise ValueError("Set INVESTRIGHT_API_KEY and INVESTRIGHT_ACCESS_TOKEN in PowerShell.")
+        raise ValueError(
+            "InvestRight API credentials are missing. For a paper-funded strategy, "
+            "select Paper capital on Weekly and save the capital settings. "
+            "To use InvestRight cash, set INVESTRIGHT_API_KEY and "
+            "INVESTRIGHT_ACCESS_TOKEN in the server environment and restart SI-Trader. "
+            "Signing in to the broker website does not configure API access."
+        )
 
     query = urlencode({"api_key": api_key})
     connection = http.client.HTTPSConnection("developer.hdfcsec.com", timeout=15)
