@@ -1063,6 +1063,11 @@ async function directRequest(path, body) {
     return result;
   } catch (error) {
     if (controller?.signal.aborted) throw new Error("Model listing timed out after 25 seconds. Retry or enter the exact model ID.");
+    if (!response && error instanceof TypeError) {
+      throw new Error(state.hosted
+        ? "Cannot reach the SI-Trader server. Check your connection and refresh the page. Check an existing run before submitting it again."
+        : `Cannot reach the SI-Trader server at ${location.origin}. Start it with npm run start, then refresh this page. If a run was in progress, check its result before retrying.`);
+    }
     throw error;
   } finally { if (timer) clearTimeout(timer); }
 
