@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 (async () => {
   const folder = mkdtempSync(path.join(tmpdir(), 'si-browser-'));
   const server = spawn(process.env.PYTHON || 'python', ['-B', '-u', '-m', 'tests.browser_server'], {
-    env: {...process.env, SI_TRADER_MODE:'local', SI_TRADER_LLM_HOME:folder, SI_TRADER_RESEARCH_STORE:path.join(folder,'research'), SI_TRADER_STRATEGY_BUNDLE:''}, stdio:['ignore','pipe','pipe']
+    env: {...process.env, INVESTRIGHT_API_KEY:'', INVESTRIGHT_ACCESS_TOKEN:'', SI_TRADER_MODE:'local', SI_TRADER_LLM_HOME:folder, SI_TRADER_RESEARCH_STORE:path.join(folder,'research'), SI_TRADER_STRATEGY_BUNDLE:''}, stdio:['ignore','pipe','pipe']
   });
   let browser; let logs = '';
   server.stderr.on('data', data => { logs += data.toString(); });
@@ -20,7 +20,7 @@ const assert = require('node:assert/strict');
     });
     browser = await chromium.launch({headless:true, ...(process.env.SI_TEST_BROWSER ? {executablePath:process.env.SI_TEST_BROWSER} : {})});
     const context = await browser.newContext({ignoreHTTPSErrors:true});
-    await context.addInitScript(()=>localStorage.setItem('si-trader-strategy-config',JSON.stringify({model:'fixture'})));
+    await context.addInitScript(()=>localStorage.setItem('si-trader-strategy-config',JSON.stringify({model:'fixture',execution:{funding:'broker',paperCapital:25000,cashBuffer:10,scenarioMove:5,paperAuto:true}})));
     const page = await context.newPage(); const errors=[]; page.on('pageerror', e=>errors.push(e.message));
     page.setDefaultTimeout(15000);
     await page.route('**/api/models', route=>route.fulfill({json:{models:[],profiles:[],providers:[],error:''}}));
@@ -28,6 +28,19 @@ const assert = require('node:assert/strict');
     await page.locator('#email').fill('trader@example.com'); await page.locator('#password').fill('WeeklyDemo123!');
     await page.locator('#signin button').click(); await page.locator('#code').fill('123456'); await page.locator('#mfa button').click();
     await page.getByRole('button',{name:'Open paper dashboard',exact:true}).click();
+    await page.getByRole('button',{name:'Weekly',exact:true}).click();
+    assert.equal(await page.locator('#weekly-funding').inputValue(),'broker');
+    await page.getByRole('button',{name:'Run weekly strategy',exact:true}).click();
+    await page.getByRole('alert').filter({hasText:'InvestRight API credentials are missing'}).waitFor();
+    let fundingSaveRuns=0;
+    page.on('request',r=>{if(r.url().endsWith('/api/research-jobs'))fundingSaveRuns++;});
+    await page.locator('#weekly-funding').selectOption('paper');
+    await page.locator('#weekly-paper-capital').fill('500000');
+    await page.getByRole('button',{name:'Save capital settings',exact:true}).click();
+    await page.getByText('Paper capital saved. The next weekly run uses this budget without broker credentials.',{exact:true}).waitFor();
+    const capitalSettings=await page.evaluate(()=>JSON.parse(localStorage.getItem('si-trader-strategy-config')).execution);
+    assert.equal(capitalSettings.funding,'paper');assert.equal(capitalSettings.paperCapital,500000);
+    assert.equal(capitalSettings.paperAuto,true);assert.equal(fundingSaveRuns,0);
     await page.getByRole('button',{name:'Monthly',exact:true}).click();
     assert(await page.locator('[name=includeAI]').isEnabled());
     await page.locator('#monthly-start').fill('2099-01');await page.locator('#monthly-end').fill('2099-02');

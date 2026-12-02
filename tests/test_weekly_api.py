@@ -114,6 +114,23 @@ class WeeklyAPI(unittest.TestCase):
         self.assertEqual(status,400)
         self.assertIn("credentials",result["error"])
 
+    def test_missing_broker_credentials_can_be_resolved_with_explicit_paper_budget(self):
+        body={"model":"fixture","objective":"Weekly study","maxPositions":5,
+            "execution":{"funding":"broker","paperCapital":125000,"cashBuffer":10,"scenarioMove":5,"paperAuto":True}}
+        with patch.dict(os.environ,{"INVESTRIGHT_API_KEY":"","INVESTRIGHT_ACCESS_TOKEN":""}):
+            status,result=self.request(body=body)
+            self.assertEqual(status,400)
+            self.assertIn("select Paper capital",result["error"])
+            self.planner.assert_not_called()
+            body["execution"]["funding"]="paper"
+            with patch("nifty100_weekly.nifty100_adapter.web_app.broker_get") as broker:
+                status,result=self.request(body=body)
+            broker.assert_not_called()
+        self.assertEqual(status,200,result)
+        self.assertEqual(result["funding"],"paper")
+        self.assertEqual(result["execution"]["budget"],125000)
+        self.assertGreater(len(result["execution"]["fills"]),0)
+
     def test_merged_paper_broker_orders_preserve_halt_and_do_not_reset_on_reconnect(self):
         self.assertEqual(self.request("/api/broker/connect", {})[0],200)
         order={"symbol":"TEST099","action":"BUY","quantity":1,"price":100}

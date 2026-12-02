@@ -119,6 +119,7 @@ td input { max-width: 90px; }
 .desk-run h2, .desk-run p { margin-bottom: 0; }
 .desk-run p { margin-top: 6px; }
 .desk-run .message { grid-column: 1/-1; }
+.desk-run #weekly-capital { grid-column: 1/-1; min-width: 0; margin-top: 12px; }
 .desk-analysis { display: grid; grid-template-columns: minmax(0, 3fr) minmax(205px, 1fr); gap: 16px; align-items: start; }
 .desk-card { padding: 0; min-width: 0; margin-bottom: 16px; }
 .desk-card-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 19px 18px 12px; }
