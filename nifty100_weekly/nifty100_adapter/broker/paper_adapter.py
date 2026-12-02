@@ -108,6 +108,7 @@ class PaperBrokerAdapter(BrokerAdapter):
                 pos = Position(
                     symbol=order.symbol, quantity=0, average_price=0.0,
                     current_price=fill_price, product=order.product,
+                    exchange=order.exchange, asset_class=order.asset_class,
                 )
                 self._positions[order.symbol] = pos
             new_qty = pos.quantity + order.quantity
@@ -140,6 +141,7 @@ class PaperBrokerAdapter(BrokerAdapter):
             trade_id=trade_id, order_id=order_id, symbol=order.symbol,
             action=order.action, quantity=order.quantity, price=fill_price,
             timestamp=datetime.now().isoformat(), brokerage=commission,
+            exchange=order.exchange,
         )
         self._trades.append(trade)
 
@@ -151,6 +153,7 @@ class PaperBrokerAdapter(BrokerAdapter):
             average_price=fill_price, brokerage=commission,
             timestamp=datetime.now().isoformat(),
             stop_loss=order.stop_loss, target=order.target,
+            exchange=order.exchange, asset_class=order.asset_class,
         )
         self._orders[order_id] = order_rec
 

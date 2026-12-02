@@ -10,6 +10,7 @@ from ._init_ import (
     OrderSide, OrderType, ProductType, OrderStatus, BrokerPlatform,
     BrokerConfig, OrderRequest, OrderResponse, Order, Trade,
     Position, Margin, PortfolioSnapshot, BrokerAdapter,
+    Exchange, AssetClass,
 )
 
 try:
@@ -36,6 +37,7 @@ __all__ = [
     "OrderSide", "OrderType", "ProductType", "OrderStatus", "BrokerPlatform",
     "BrokerConfig", "OrderRequest", "OrderResponse", "Order", "Trade",
     "Position", "Margin", "PortfolioSnapshot", "BrokerAdapter",
+    "Exchange", "AssetClass",
     "OpenAlgoAdapter", "KiteConnectAdapter", "FenixAdapter",
     "PaperBrokerAdapter",
 ]

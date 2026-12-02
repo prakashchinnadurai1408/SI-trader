@@ -50,6 +50,26 @@ class BrokerPlatform(Enum):
     FYERS = "fyers"
 
 
+class Exchange(Enum):
+    """Stock exchanges supported for multi-asset trading."""
+    NSE = "NSE"        # National Stock Exchange - equity, F&O
+    BSE = "BSE"        # Bombay Stock Exchange - equity
+    NSE_FO = "NSE_FO"  # NSE Futures & Options
+    BSE_FO = "BSE_FO"  # BSE Futures & Options
+    MCX = "MCX"        # Multi Commodity Exchange - commodities
+    CURRENCY = "CURRENCY"  # Currency derivatives
+
+
+class AssetClass(Enum):
+    """Asset class classification."""
+    EQUITY = "EQUITY"        # Stocks/shares
+    FUTURES = "FUTURES"      # Futures contracts
+    OPTIONS = "OPTIONS"      # Options contracts
+    COMMODITY = "COMMODITY"  # Commodities (gold, crude, etc.)
+    CURRENCY = "CURRENCY"    # Currency pairs (USDINR, etc.)
+    INDEX = "INDEX"          # Index (Nifty, BankNifty, etc.)
+
+
 @dataclass
 class BrokerConfig:
     """Broker API credentials and settings."""
@@ -80,6 +100,8 @@ class OrderRequest:
     strategy_id: Optional[str] = None
     stop_loss: Optional[float] = None
     target: Optional[float] = None
+    exchange: Exchange = Exchange.NSE
+    asset_class: AssetClass = AssetClass.EQUITY
 
 
 @dataclass
@@ -91,9 +113,10 @@ class OrderResponse:
     filled_quantity: int = 0
     average_price: float = 0.0
     brokerage: float = 0.0
-    exchange: str = "NSE"
+    exchange: Exchange = Exchange.NSE
     timestamp: Optional[str] = None
     error_message: Optional[str] = None
+    asset_class: AssetClass = AssetClass.EQUITY
 
     @property
     def is_filled(self) -> bool:
@@ -114,6 +137,8 @@ class Position:
     pnl: float = 0.0
     pnl_percent: float = 0.0
     product: ProductType = ProductType.CNC
+    exchange: Exchange = Exchange.NSE
+    asset_class: AssetClass = AssetClass.EQUITY
 
     @property
     def total_value(self) -> float:
@@ -235,6 +260,7 @@ class Order:
     error_message: Optional[str] = None
     stop_loss: Optional[float] = None
     target: Optional[float] = None
+    asset_class: AssetClass = AssetClass.EQUITY
 
     @property
     def is_filled(self) -> bool:
@@ -256,11 +282,12 @@ class Trade:
     price: float = 0.0
     timestamp: Optional[str] = None
     brokerage: float = 0.0
-    exchange: str = "NSE"
+    exchange: Exchange = Exchange.NSE
 
 
 __all__ = [
     "OrderSide", "OrderType", "ProductType", "OrderStatus", "BrokerPlatform",
+    "Exchange", "AssetClass",
     "BrokerConfig", "OrderRequest", "OrderResponse", "Order", "Trade",
     "Position", "Margin", "PortfolioSnapshot", "BrokerAdapter",
 ]

@@ -37,6 +37,8 @@ try:
         BrokerPlatform,
         BrokerAdapter,
         Position,
+        Exchange,
+        AssetClass,
     )
     BROKER_ADAPTERS_AVAILABLE = True
 except ImportError:
@@ -405,6 +407,8 @@ class OrderExecutionPipeline:
         # Step 7: Place order through broker adapter
         order_request = OrderRequest(
             symbol=symbol,
+            exchange=Exchange.NSE,
+            asset_class=AssetClass.EQUITY,
             action=action,
             quantity=result.shares,
             price=entry_price,
