@@ -15,6 +15,7 @@ import logging
 from ._init_ import (
     BrokerConfig, OrderRequest, OrderResponse, OrderType,
     ProductType, OrderStatus, BrokerAdapter, Position,
+    Exchange, AssetClass,
 )
 
 logger = logging.getLogger(__name__)
@@ -67,9 +68,20 @@ class KiteConnectAdapter(BrokerAdapter):
             validity = self._kite.VALIDITY_DAY if order.validity == "DAY" \
                 else self._kite.VALIDITY_IOC
 
+            # Map exchange enum to Kite Connect exchange constant
+            exchange_map = {
+                Exchange.NSE: self._kite.EXCHANGE_NSE,
+                Exchange.BSE: self._kite.EXCHANGE_BSE,
+                Exchange.NSE_FO: self._kite.EXCHANGE_NFO,
+                Exchange.BSE_FO: self._kite.EXCHANGE_BFO,
+                Exchange.MCX: self._kite.EXCHANGE_MCX,
+                Exchange.CURRENCY: self._kite.EXCHANGE_CUR,
+            }
+            exchange = exchange_map.get(order.exchange, self._kite.EXCHANGE_NSE)
+
             params: Dict[str, Any] = {
                 "tradingsymbol": order.symbol,
-                "exchange": self._kite.EXCHANGE_NSE,
+                "exchange": exchange,
                 "transaction_type": txn,
                 "quantity": order.quantity,
                 "order_type": self._map_order_type(order.order_type),
@@ -91,6 +103,8 @@ class KiteConnectAdapter(BrokerAdapter):
                         f"{int(datetime.now().timestamp())}",
                 status=OrderStatus.OPEN,
                 average_price=order.price or 0.0,
+                exchange=order.exchange,
+                asset_class=order.asset_class,
                 timestamp=datetime.now().isoformat(),
             )
         except Exception as e:

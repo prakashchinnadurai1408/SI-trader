@@ -1,11 +1,13 @@
 """Disposable local + HTTPS-hosted servers for browser regression tests only."""
 from dataclasses import replace
+from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 import ipaddress
 import json
 import os
 from pathlib import Path
 import ssl
+import sys
 from threading import Event, Thread
 from unittest.mock import patch
 import pandas as pd
@@ -86,8 +88,9 @@ if __name__ == "__main__":
             .sign(key, hashes.SHA256()))
     (root / "test-key.pem").write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
     (root / "test-cert.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    local = create_server(port=0, runtime=Runtime())
-    hosted = create_server(port=0, runtime=Runtime(True, "", "operator@example.com", password_hash("FixturePassword123!")))
+    with redirect_stdout(sys.stderr):
+        local = create_server(port=0, runtime=Runtime())
+        hosted = create_server(port=0, runtime=Runtime(True, "", "operator@example.com", password_hash("FixturePassword123!")))
     hosted.runtime = replace(hosted.runtime, origin=f"https://127.0.0.1:{hosted.server_port}")
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(root / "test-cert.pem", root / "test-key.pem")
