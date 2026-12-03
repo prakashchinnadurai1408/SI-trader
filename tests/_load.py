@@ -3,8 +3,9 @@
 import importlib.util
 import os
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FIX = os.path.join(ROOT, "tests", "fixtures")
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.join(REPO_ROOT, ".claude", "skills")
+FIX = os.path.join(REPO_ROOT, "tests", "fixtures")
 
 
 def load(folder, name):

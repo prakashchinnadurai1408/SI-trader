@@ -68,6 +68,18 @@ Tax exports are base estimates for listed STT-paid equity: supported FY2018-19 t
 
 ## Day trader skills (merged from Jakeschincariol/day-trader-skill)
 
+This optional Claude Code/CLI pack lives in `./.claude/skills/`; the plugin
+manifest lists its eleven `trader-*` directories explicitly. It includes US-market examples and USD risk
+settings. The Nifty 100 web application continues to use its existing strategy,
+data and broker adapters. The imported scripts are available for explicit use;
+merging them does not wire their results into the web application.
+
+Upstream attribution: [Jakeschincariol/day-trader-skill](https://github.com/Jakeschincariol/day-trader-skill).
+The MIT notice is preserved at [.claude/skills/LICENSE](.claude/skills/LICENSE).
+
+To install this repository's plugin in Claude Code:
+`/plugin install day-trader-skill --marketplace prakashchinnadurai1408/SI-trader`.
+
 Eleven day-trading skills are included under `.claude/skills/`. Each skill directory contains `SKILL.md` (the Claude Code skill definition) and one or more Python modules that read free public data (Yahoo Finance charts, Nasdaq Trader symbol lists, SEC EDGAR, House Clerk PTRs). Nothing places an order on its own; paper trading is the default.
 
 | Skill | Command | What it does |
@@ -96,4 +108,5 @@ Run the skill tests:
 python -m unittest discover -s tests -v
 ```
 
-The day-trader tests run offline on fixtures cut from real data (TSLA 5-minute bars, NSE announcements, House Clerk PTRs, SEC EDGAR XBRL).
+The day-trader tests run offline on fixtures including TSLA 5-minute bars,
+Yahoo/Stooq snapshots, House Clerk PTRs, and SEC EDGAR data.

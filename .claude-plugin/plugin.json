@@ -7,7 +7,7 @@
     "url": "https://opusjake.ai"
   },
   "homepage": "https://github.com/Jakeschincariol/day-trader-skill",
-  "repository": "https://github.com/Jakeschincariol/day-trader-skill",
+  "repository": "https://github.com/prakashchinnadurai1408/SI-trader",
   "license": "MIT",
   "keywords": [
     "claude-code",
@@ -18,5 +18,17 @@
     "opening-range-breakout",
     "paper-trading"
   ],
-  "skills": "./"
+  "skills": [
+    "./.claude/skills/trader-alerts/",
+    "./.claude/skills/trader-analyst/",
+    "./.claude/skills/trader-broker/",
+    "./.claude/skills/trader-budget/",
+    "./.claude/skills/trader-entry/",
+    "./.claude/skills/trader-exit/",
+    "./.claude/skills/trader-news/",
+    "./.claude/skills/trader-pelosi/",
+    "./.claude/skills/trader-risk/",
+    "./.claude/skills/trader-scanner/",
+    "./.claude/skills/trader-timemachine/"
+  ]
 }

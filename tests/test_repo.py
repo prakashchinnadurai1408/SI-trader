@@ -3,7 +3,7 @@ import os
 import re
 import unittest
 
-from _load import ROOT
+from _load import ROOT, REPO_ROOT
 
 # v2, the day-trading pack: the eleven folders the reel's repo card shows
 SKILLS = ["trader-scanner", "trader-news", "trader-entry", "trader-exit", "trader-timemachine",
@@ -25,22 +25,27 @@ def frontmatter(path):
 
 
 def every_text_file():
-    for base, dirs, files in os.walk(ROOT):
-        dirs[:] = [d for d in dirs if d not in (".git", "__pycache__")]
-        for f in files:
-            if f.endswith((".md", ".py", ".json", ".csv", ".txt", ".xml")) or f == "LICENSE":
-                yield os.path.join(base, f)
+    # Imported conventions apply to this pack, not the host app or dependencies.
+    for source in [*(os.path.join(ROOT,skill) for skill in SKILLS),os.path.join(REPO_ROOT,".claude-plugin")]:
+        for base, dirs, files in os.walk(source):
+            dirs[:] = [d for d in dirs if d not in (".git", "__pycache__")]
+            for f in files:
+                if f.endswith((".md", ".py", ".json", ".csv", ".txt", ".xml")) or f == "LICENSE":
+                    yield os.path.join(base, f)
 
 
 class Repo(unittest.TestCase):
     def test_eleven_skill_folders_at_the_root(self):
         found = sorted(d for d in os.listdir(ROOT)
                        if os.path.isfile(os.path.join(ROOT, d, "SKILL.md")))
-        self.assertEqual(found, sorted(SKILLS))
+        self.assertTrue(set(SKILLS).issubset(found))
 
-    def test_root_matches_the_reel(self):
-        root = sorted(d for d in os.listdir(ROOT) if not d.startswith(".git"))
-        self.assertEqual(root, sorted([".claude-plugin", "LICENSE", "README.md", "tests"] + SKILLS))
+    def test_host_app_and_embedded_skill_pack_are_preserved(self):
+        self.assertTrue({".claude",".claude-plugin","README.md","tests","nifty100_weekly"}.issubset(os.listdir(REPO_ROOT)))
+        with open(os.path.join(ROOT,"LICENSE"),encoding="utf-8") as source:
+            license_text=source.read()
+        self.assertIn("MIT License",license_text)
+        self.assertIn("Copyright (c) 2026 Jake Schincariol",license_text)
 
     def test_frontmatter_name_and_description(self):
         for s in SKILLS:
@@ -58,25 +63,23 @@ class Repo(unittest.TestCase):
             self.assertIn("yes", low, s)
 
     def test_plugin_manifest_points_at_the_root_skills(self):
-        with open(os.path.join(ROOT, ".claude-plugin", "plugin.json")) as fh:
+        with open(os.path.join(REPO_ROOT, ".claude-plugin", "plugin.json")) as fh:
             plugin = json.load(fh)
         self.assertEqual(plugin["name"], "day-trader-skill")
-        self.assertEqual(plugin["skills"], "./")
+        self.assertEqual(sorted(plugin["skills"]),sorted("./.claude/skills/"+s+"/" for s in SKILLS))
+        self.assertEqual(plugin["repository"],"https://github.com/prakashchinnadurai1408/SI-trader")
         self.assertEqual(plugin["description"], ABOUT)
-        with open(os.path.join(ROOT, ".claude-plugin", "marketplace.json")) as fh:
+        with open(os.path.join(REPO_ROOT, ".claude-plugin", "marketplace.json")) as fh:
             market = json.load(fh)
         self.assertEqual(market["name"], "day-trader-skill")
         self.assertEqual(market["plugins"][0]["name"], "day-trader-skill")
 
-    def test_readme_carries_the_reel_copy(self):
-        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
+    def test_readme_documents_the_import_and_preserves_the_host_app(self):
+        with open(os.path.join(REPO_ROOT, "README.md"), encoding="utf-8") as fh:
             readme = " ".join(fh.read().split())
-        self.assertTrue(readme.startswith("# The Day Trader skill"))
-        for line in (ABOUT,
-                     "https://github.com/Jakeschincariol/day-trader-skill install skill",
-                     "/plugin marketplace add Jakeschincariol/day-trader-skill",
-                     "/plugin install day-trader-skill@day-trader-skill",
-                     "## Fine print"):
+        self.assertTrue(readme.startswith("# SI-Trader"))
+        for line in ("## Day trader skills", "https://github.com/Jakeschincariol/day-trader-skill",
+                     ".claude/skills/LICENSE", "./.claude/skills/"):
             self.assertIn(line, readme)
         for s in SKILLS:
             self.assertIn("/" + s, readme, s)

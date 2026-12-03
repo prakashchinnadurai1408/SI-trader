@@ -3,8 +3,8 @@
   "name": "day-trader-skill",
   "description": "The Day Trader skill pack for Claude: the Trader skill v2",
   "owner": {
-    "name": "Jake Schincariol",
-    "url": "https://opusjake.ai"
+    "name": "SI-Trader maintainers",
+    "url": "https://github.com/prakashchinnadurai1408/SI-trader"
   },
   "plugins": [
     {
