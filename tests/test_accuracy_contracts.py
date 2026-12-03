@@ -9,6 +9,18 @@ from unittest.mock import patch
 
 
 class AccuracyContracts(TestCase):
+    def test_boolean_filter_failure_is_consistent_in_catalogue_and_backtester(self):
+        from nifty100_weekly.nifty100_adapter.backtest.weekly_backtester import ScoreCalculator
+        import numpy as np
+        for key,definition in catalogue.PARAMETERS.items():
+            if definition.role_type!=catalogue.RoleType.FILTER or key in catalogue.THRESHOLDS or key in catalogue.RATES:
+                continue
+            for value in (False,np.bool_(False)):
+                with self.subTest(key=key,value=value):
+                    self.assertFalse(ScoreCalculator().apply_filters({key:value}))
+            self.assertTrue(ScoreCalculator().apply_filters({key:True}))
+            self.assertFalse(catalogue.passes(key,definition.role_type,False))
+
     def test_liquidity_floor_matches_catalogue_and_backtester_at_boundary(self):
         from nifty100_weekly.nifty100_adapter.backtest.weekly_backtester import ScoreCalculator
         key='liquidity_floor';definition=catalogue.PARAMETERS[key]
