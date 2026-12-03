@@ -121,7 +121,15 @@ class WeeklyAPI(unittest.TestCase):
             status,result=self.request(body=body)
             self.assertEqual(status,400)
             self.assertIn("select Paper capital",result["error"])
+            self.assertEqual(result['code'],'broker_credentials_missing')
             self.planner.assert_not_called()
+            _,job=self.request('/api/research-jobs',{'route':'/api/strategy','body':body,'requestId':'b'*32})
+            for _ in range(100):
+                _,job=self.request('/api/research-jobs/status',{'id':job['id']})
+                if job['state']=='failed':break
+                time.sleep(.01)
+            self.assertEqual(job['state'],'failed')
+            self.assertEqual(job['result']['code'],'broker_credentials_missing')
             body["execution"]["funding"]="paper"
             with patch("nifty100_weekly.nifty100_adapter.web_app.broker_get") as broker:
                 status,result=self.request(body=body)
@@ -130,6 +138,22 @@ class WeeklyAPI(unittest.TestCase):
         self.assertEqual(result["funding"],"paper")
         self.assertEqual(result["execution"]["budget"],125000)
         self.assertGreater(len(result["execution"]["fills"]),0)
+
+    def test_monthly_proposal_ignores_broker_funding_and_requires_no_broker_access(self):
+        from tests.research_fixture import complete_research
+        from nifty100_weekly.nifty100_adapter.backtest.monthly_backtester import WEIGHTS
+        frame,coverage,records=complete_research()
+        weights=dict(WEIGHTS);weights['quality']+=1;weights['momentum']-=1
+        with patch('nifty100_weekly.nifty100_adapter.data.nse_market.load_nifty100',return_value=(frame,coverage['market'])),\
+            patch('nifty100_weekly.nifty100_adapter.full_catalogue.readiness',return_value=(coverage,records)),\
+            patch('nifty100_weekly.nifty100_adapter.strategy_builder.agent',side_effect=[
+                {'weights':weights,'tilt':'quality'},{'risks':['data_coverage','point_in_time']}]),\
+            patch('nifty100_weekly.nifty100_adapter.web_app.broker_get',side_effect=AssertionError('Research called broker')) as broker:
+            status,result=self.request('/api/strategy-builder',{'model':'fixture','objective':'Broker-free research',
+                'execution':{'funding':'broker'}})
+        self.assertEqual(status,200,result);broker.assert_not_called()
+        self.assertEqual(result['status'],'research_only')
+        self.assertEqual(result['parameterRunReport']['total'],48)
 
     def test_merged_paper_broker_orders_preserve_halt_and_do_not_reset_on_reconnect(self):
         self.assertEqual(self.request("/api/broker/connect", {})[0],200)
