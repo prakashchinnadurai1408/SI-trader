@@ -1,0 +1,34 @@
+{
+  "name": "day-trader-skill",
+  "description": "11 Claude skills for day trading: scan thousands of charts, track breaking news, time every entry and exit, and replay every outcome before you risk a dollar.",
+  "version": "2.0.0",
+  "author": {
+    "name": "Jake Schincariol",
+    "url": "https://opusjake.ai"
+  },
+  "homepage": "https://github.com/Jakeschincariol/day-trader-skill",
+  "repository": "https://github.com/prakashchinnadurai1408/SI-trader",
+  "license": "MIT",
+  "keywords": [
+    "claude-code",
+    "claude-skills",
+    "day-trading",
+    "stock-market",
+    "backtesting",
+    "opening-range-breakout",
+    "paper-trading"
+  ],
+  "skills": [
+    "./.claude/skills/trader-alerts/",
+    "./.claude/skills/trader-analyst/",
+    "./.claude/skills/trader-broker/",
+    "./.claude/skills/trader-budget/",
+    "./.claude/skills/trader-entry/",
+    "./.claude/skills/trader-exit/",
+    "./.claude/skills/trader-news/",
+    "./.claude/skills/trader-pelosi/",
+    "./.claude/skills/trader-risk/",
+    "./.claude/skills/trader-scanner/",
+    "./.claude/skills/trader-timemachine/"
+  ]
+}

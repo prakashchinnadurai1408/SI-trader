@@ -10,6 +10,7 @@ __pycache__/
 credentials.json
 llm_settings.json
 trader_session.json
+/trader/
 /data/
 /reports/
 /node_modules/

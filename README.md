@@ -65,3 +65,48 @@ Individual-stock scores use static catalogue weights and peer percentile ranks, 
 Predictive performance requires a validated point-in-time historical bundle, an unseen holdout period, corporate-action-adjusted prices, realistic costs, and comparison against the frozen monthly baseline and Nifty 100 TRI. Current coverage counts, synthetic workflow success and Monte Carlo scenarios are not substitutes for that evaluation.
 
 Tax exports are base estimates for listed STT-paid equity: supported FY2018-19 through FY2023-24 use legacy rates; FY2025-26 onwards use 20% STCG, 12.5% LTCG and the ₹125,000 LTCG exemption. The FY2024-25 rate-transition year is explicitly unsupported. Calculations net current-year losses, match FIFO lots, allocate brokerage once, and classify holdings by calendar months. Cess, surcharge, personal exemptions, grandfathered cost and prior-year carryforwards are excluded. Rate and holding-period reference: [Income Tax Department — sale of shares](https://www.incometaxindia.gov.in/en/sale-of-shares).
+
+## Day trader skills (merged from Jakeschincariol/day-trader-skill)
+
+This optional Claude Code/CLI pack lives in `./.claude/skills/`; the plugin
+manifest lists its eleven `trader-*` directories explicitly. It includes US-market examples and USD risk
+settings. The Nifty 100 web application continues to use its existing strategy,
+data and broker adapters. The imported scripts are available for explicit use;
+merging them does not wire their results into the web application.
+
+Upstream attribution: [Jakeschincariol/day-trader-skill](https://github.com/Jakeschincariol/day-trader-skill).
+The MIT notice is preserved at [.claude/skills/LICENSE](.claude/skills/LICENSE).
+
+To install this repository's plugin in Claude Code:
+`/plugin install day-trader-skill --marketplace prakashchinnadurai1408/SI-trader`.
+
+Eleven day-trading skills are included under `.claude/skills/`. Each skill directory contains `SKILL.md` (the Claude Code skill definition) and one or more Python modules that read free public data (Yahoo Finance charts, Nasdaq Trader symbol lists, SEC EDGAR, House Clerk PTRs). Nothing places an order on its own; paper trading is the default.
+
+| Skill | Command | What it does |
+|-------|---------|--------------|
+| `/trader-scanner` | Chart Scanner | Scans thousands of charts for opening-range breakouts, flags, oversold bounces |
+| `/trader-news` | News Monitor | Tracks breaking news, 8-K filings, and distance from yesterday's close per ticker |
+| `/trader-entry` | Entry Timer | Watches a setup bar by bar; calls entry on first completed bar closing above range high |
+| `/trader-exit` | Exit Planner | Sets stop and target before entry; writes stop/target plan for budget/risk review |
+| `/trader-timemachine` | Time Machine | Replays trade outcomes 10,000× from a stock's own 5-minute bars over 60 days |
+| `/trader-risk` | Risk Manager | Blocks trades over limits: stop required, max loss per trade, R:R minimum, daily risk, trades per day |
+| `/trader-budget` | Budget Manager | Sizes every position to budget and max loss per trade; writes one bracket order |
+| `/trader-broker` | Order Executor | Sends approved orders to broker (paper by default); never without your explicit yes |
+| `/trader-alerts` | Price Alerts | Rings on stop, target, or flat-by-close; each alert rings once |
+| `/trader-analyst` | Earnings Analyst | Reads SEC EDGAR XBRL company facts and earnings call transcripts; summarizes changes |
+| `/trader-pelosi` | Pelosi Tracker | Reads House Clerk PTRs as posted; turns each filing into clean rows; flags trades in stocks you hold |
+
+The skills work in sequence:
+```
+scanner -> news -> entry -> exit -> timemachine -> budget -> risk -> broker   (one trade)
+alerts: stop, target, flat by the close                                       (while open)
+news / analyst / pelosi                                                        (on a schedule)
+```
+
+Run the skill tests:
+```powershell
+python -m unittest discover -s tests -v
+```
+
+The day-trader tests run offline on fixtures including TSLA 5-minute bars,
+Yahoo/Stooq snapshots, House Clerk PTRs, and SEC EDGAR data.
