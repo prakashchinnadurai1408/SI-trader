@@ -179,6 +179,8 @@ class ScoreCalculator:
             value = stock_data.get(param.parameter_key)
             if value is None or pd.isna(value):
                 continue
+            if isinstance(value,(bool,np.bool_)) and not value:
+                return False
             if param.parameter_key == "liquidity_floor" and value < param.default_value:
                 return False
             if param.min_value is not None and value < param.min_value:
