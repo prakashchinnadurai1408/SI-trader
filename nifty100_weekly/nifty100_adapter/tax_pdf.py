@@ -95,11 +95,11 @@ def build_statement_pdf(statement) -> bytes:
     text(50, y, "Summary", 12, True)
     y -= 18
     summary_rows = [
-        ("Short-Term Capital Gains (STCG)", _money(statement.stcg_total), f"Tax @15%: {_money(statement.stcg_tax)}"),
-        ("Long-Term Capital Gains (LTCG)", _money(statement.ltcg_total), f"Tax @10%: {_money(statement.ltcg_tax)}"),
-        ("LTCG Exemption Used", _money(statement.ltcg_exemption_used), "1 lakh limit"),
+        ("Short-Term Capital Gains (STCG)", _money(statement.stcg_total), f"Base tax @{statement.stcg_rate*100:g}%"),
+        ("Long-Term Capital Gains (LTCG)", _money(statement.ltcg_total), f"Base tax @{statement.ltcg_rate*100:g}%"),
+        ("LTCG Exemption Used", _money(statement.ltcg_exemption_used), f"Limit {_money(statement.ltcg_exemption)}"),
         ("Total Capital Gains", _money(statement.total_gain), ""),
-        ("Total Tax Payable", _money(statement.total_tax), ""),
+        ("Estimated Base Tax", _money(statement.total_tax), ""),
         ("Net Gain After Tax", _money(statement.net_gain_after_tax), ""),
     ]
     for label, val, note in summary_rows:
@@ -150,7 +150,7 @@ def build_statement_pdf(statement) -> bytes:
     y -= 16
     text(50, y, f"Total Lots: {len(statement.gains)}  |  Total Gain: {_money(statement.total_gain)}  |  Total Tax: {_money(statement.total_tax)}", 9, True)
     y -= 14
-    text(50, y, "Note: STCG taxed at 15%, LTCG taxed at 10% above Rs.1 lakh exemption (Section 112A/111A).", 7.5)
+    text(50, y, "Listed STT-paid equity base estimate. Excludes cess, surcharge, personal exemptions and carryforwards.", 7.5)
     text(50, y - 10, "This is a computer-generated statement. Consult a CA for tax filing.", 7.5)
 
     pages.append("\n".join(lines))

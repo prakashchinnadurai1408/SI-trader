@@ -3,6 +3,7 @@ import json
 import unittest
 from unittest.mock import patch
 from nifty100_weekly.nifty100_adapter.ai_strategy import generate_plan
+from nifty100_weekly.nifty100_adapter.llm_connections import ProviderTimeout
 
 
 class WeeklyPlanFormat(unittest.TestCase):
@@ -36,3 +37,24 @@ class WeeklyPlanFormat(unittest.TestCase):
 
     def test_empty_research_basket_remains_valid(self):
         self.assertEqual(self.run_plan([])[0]["basket"], [])
+
+    def test_invalid_plan_gets_one_repair_against_same_schema_before_acceptance(self):
+        def response(weight):
+            return {'message':{'content':json.dumps({'title':'Research','thesis':'Fixture',
+                'basket':[{'symbol':'TEST0','weight':weight,'reason':'Observed fixture'}]})}}
+        with patch('nifty100_weekly.nifty100_adapter.ai_strategy.ollama',side_effect=[response(35),response(20)]) as model:
+            result=generate_plan('fixture','Research',self.candidates,5)
+        self.assertEqual(model.call_count,2)
+        first,second=[call.args[1] for call in model.call_args_list]
+        self.assertEqual(first['format'],second['format'])
+        self.assertEqual(first['messages'],second['messages'][:2])
+        self.assertEqual(result['basket'][0]['weight'],20)
+
+    def test_repair_is_bounded_and_never_retries_provider_timeout(self):
+        invalid={'message':{'content':'invalid JSON'}}
+        with patch('nifty100_weekly.nifty100_adapter.ai_strategy.ollama',return_value=invalid) as model:
+            with self.assertRaises(ValueError):generate_plan('fixture','Research',self.candidates,5)
+        self.assertEqual(model.call_count,2)
+        with patch('nifty100_weekly.nifty100_adapter.ai_strategy.ollama',side_effect=ProviderTimeout('timeout')) as model:
+            with self.assertRaises(ProviderTimeout):generate_plan('fixture','Research',self.candidates,5)
+        model.assert_called_once()

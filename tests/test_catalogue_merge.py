@@ -9,21 +9,9 @@ from nifty100_weekly.nifty100_adapter.backtest.weekly_backtester import ScoreCal
 
 class CatalogueMergeTests(unittest.TestCase):
     def test_positive_stock_scores_are_counted_and_missing_evidence_blocks(self):
-        records = {}
-        for key, definition in catalogue.PARAMETERS.items():
-            value = 50
-            if definition.role_type == catalogue.RoleType.FILTER:
-                value = True
-            elif definition.role_type == catalogue.RoleType.VETO:
-                value = False
-            if key in catalogue.THRESHOLDS:
-                value = definition.min_value or 0
-            if key == "cost_vs_edge_check":
-                value = 1
-            lookup = "*" if key in catalogue.MARKET_FACTORS else "TEST"
-            records[key] = {lookup: {"value": value}}
-        evidence = {"ready": True, "parameters": []}
-        result = catalogue.score_individual_stock("TEST", records, evidence)
+        from tests.research_fixture import complete_research
+        _,evidence,records=complete_research()
+        result = catalogue.score_individual_stock("TEST000", records, evidence)
         self.assertGreater(result["score"], 0)
         self.assertTrue(result["tradeEligible"])
         unknown = catalogue.score_individual_stock("UNKNOWN", records, evidence)

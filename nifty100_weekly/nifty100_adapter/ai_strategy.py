@@ -30,6 +30,11 @@ def ollama(path, payload=None):
         connection.request(method, path, body, {"Content-Type": "application/json"})
         response = connection.getresponse()
         if response.status != 200:
+            if response.status >= 500 or response.status == 429:
+                detail = response.read(8192).decode("utf-8", errors="replace").casefold()
+                if any(term in detail for term in ("allocate buffer", "out of memory", "insufficient memory", "requires more system memory")):
+                    raise ProviderUnavailable("Ollama could not load the selected model because memory allocation failed. Select a smaller model or free memory on the Ollama host, then test it again in LLM Configuration.")
+                raise ProviderUnavailable(f"Ollama returned HTTP {response.status}. Check the Ollama service logs or select another model in LLM Configuration.")
             raise ValueError(f"Ollama returned HTTP {response.status}. Check that the selected model is installed.")
         return json.load(response)
     except TimeoutError:
@@ -85,7 +90,7 @@ def generate_plan(model, objective, candidates, max_positions, active_scores=Non
             }},
         },
     }
-    payload = ollama("/api/chat", {
+    request_payload = {
         "model": model,
         "stream": False,
         "think": False,
@@ -112,7 +117,27 @@ def generate_plan(model, objective, candidates, max_positions, active_scores=Non
                 "catalogue_evidence": research_context,
             }, allow_nan=False)},
         ],
-    })
+    }
+    for attempt in range(2):
+        payload = ollama("/api/chat", request_payload)
+        try:
+            return validate_plan_response(payload, candidates, max_positions)
+        except ValueError as error:
+            if attempt:
+                raise
+            # No sizing/fills have occurred. Repair once against the same frozen
+            # universe and schema; never clamp weights or silently drop stocks.
+            progress("Repairing invalid paper basket before acceptance")
+            message = payload.get("message", {}) if isinstance(payload, dict) else {}
+            content = message.get("content") if isinstance(message, dict) else None
+            request_payload = {**request_payload, "messages": [*request_payload["messages"],
+                *([{"role": "assistant", "content": content[:12000]}] if isinstance(content, str) else []),
+                {"role": "user", "content": "The proposed basket was rejected: " + str(error) +
+                 " Repair the JSON using only the original eligible symbols. Every weight must be greater than 0 and at most 20 PERCENT, total at most 90, with a nonblank reason. An empty basket is allowed. The original evidence and limits are unchanged."}]}
+
+
+def validate_plan_response(payload, candidates, max_positions):
+    """Validate before any execution; model retries do not weaken these checks."""
     try:
         plan = json.loads(payload["message"]["content"])
         title = plan["title"].strip()
