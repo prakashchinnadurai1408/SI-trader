@@ -5,8 +5,9 @@ lot matching, and produces a Financial-Year (April-March) capital-gains
 statement with tax liability.
 
 Indian equity tax rules modelled:
-- STCG (holding <= 12 months): 15%  (Section 111A)
-- LTCG (holding > 12 months): 10% above Rs 1 lakh exemption (Section 112A)
+- Current listed STT-paid equity base rates: STCG 20%; LTCG 12.5% above
+  Rs 125,000. Legacy financial years through FY2023-24 use 15%/10%/100,000.
+- The FY2024-25 transition is unsupported rather than estimated with one rate.
   - No indexation benefit
   - Grandfathering not applied (pre-31-Jan-2018 cost treated as actual buy
     price for simplicity; production should use grandfathered cost)
@@ -16,15 +17,17 @@ All monetary values in INR.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from calendar import monthrange
 from datetime import date, datetime, timedelta
+import math
+import re
 from typing import Dict, List, Optional
 
 # Indian equity tax rates
-STCG_RATE = 0.15   # 15% short-term capital gains (equity, Section 111A)
-LTCG_RATE = 0.10   # 10% long-term capital gains above 1 lakh (Section 112A)
-LTCG_EXEMPTION = 100000.0  # Rs 1 lakh LTCG exemption per FY
-LTCG_THRESHOLD_DAYS = 365  # > 12 months = long term
+STCG_RATE = 0.20
+LTCG_RATE = 0.125
+LTCG_EXEMPTION = 125000.0
 
 
 @dataclass
@@ -107,6 +110,9 @@ class FYStatement:
     total_gain: float = 0.0
     total_tax: float = 0.0
     ltcg_exemption_used: float = 0.0
+    stcg_rate: float = STCG_RATE
+    ltcg_rate: float = LTCG_RATE
+    ltcg_exemption: float = LTCG_EXEMPTION
 
     @property
     def net_gain_after_tax(self) -> float:
@@ -127,6 +133,11 @@ class FYStatement:
             "net_gain_after_tax": round(self.net_gain_after_tax, 2),
             "num_gain_lots": len(self.gains),
             "gains": [g.to_dict() for g in self.gains],
+            "tax_scope": {"kind": "listed_STT_paid_equity_base_estimate", "stcg_rate": self.stcg_rate,
+                "ltcg_rate": self.ltcg_rate, "ltcg_exemption": self.ltcg_exemption,
+                "source": "https://www.incometaxindia.gov.in/en/sale-of-shares",
+                "excluded": ["cess and surcharge", "personal basic-income exemption", "prior-year loss carryforwards",
+                    "grandfathered cost", "non-equity and non-STT-paid transactions"]},
         }
 
 
@@ -138,12 +149,20 @@ def _fy_for(d: date) -> str:
 
 def _fy_bounds(fy_label: str) -> tuple[date, date]:
     """Start and end dates for an FY label like 'FY2025-26'."""
-    start_year = int(fy_label[2:6])
+    match = re.fullmatch(r"FY(\d{4})-(\d{2}|\d{4})", fy_label) if isinstance(fy_label,str) else None
+    if not match:
+        raise ValueError("Use a financial year such as FY2025-26.")
+    start_year = int(match[1])
+    if start_year<2018:
+        raise ValueError("This listed-equity base estimator supports FY2018-19 onwards, excluding the FY2024-25 transition.")
+    if match[2] not in (str(start_year+1),f"{(start_year+1)%100:02}"):
+        raise ValueError("Financial year end must follow its start year.")
     return date(start_year, 4, 1), date(start_year + 1, 3, 31)
 
 
-def _classify(holding_days: int) -> str:
-    return "LTCG" if holding_days > LTCG_THRESHOLD_DAYS else "STCG"
+def _classify(buy_date: date, sell_date: date) -> str:
+    anniversary = date(buy_date.year+1,buy_date.month,min(buy_date.day,monthrange(buy_date.year+1,buy_date.month)[1]))
+    return "LTCG" if sell_date > anniversary else "STCG"
 
 
 class CapitalGainsEngine:
@@ -163,7 +182,15 @@ class CapitalGainsEngine:
 
     def add_trade(self, trade: Trade) -> Optional[List[CapitalGain]]:
         """Add a trade. On SELL, emit CapitalGain lots (FIFO match)."""
-        symbol = trade.symbol.upper()
+        if (type(trade.trade_date) is not date or not isinstance(trade.symbol,str) or not trade.symbol.strip()
+            or not isinstance(trade.side,str) or trade.side.upper() not in ("BUY","SELL")
+            or type(trade.quantity) is not int or trade.quantity<=0
+            or type(trade.price) not in (int,float) or not math.isfinite(trade.price) or trade.price<=0
+            or type(trade.brokerage) not in (int,float) or not math.isfinite(trade.brokerage) or trade.brokerage<0):
+            raise ValueError("Trades require a date, symbol, BUY/SELL side, positive integer quantity and price, and finite nonnegative brokerage.")
+        symbol = trade.symbol.strip().upper()
+        if trade.side.upper()=="SELL" and sum(lot.remaining for lot in self._lots_for(symbol) if lot.buy_date<=trade.trade_date)<trade.quantity:
+            raise ValueError("Sale quantity exceeds supported preceding buy lots; provide complete chronological trade history.")
         if trade.side.upper() == "BUY":
             self._lots_for(symbol).append(TaxLot(
                 buy_date=trade.trade_date,
@@ -173,6 +200,7 @@ class CapitalGainsEngine:
                 brokerage=trade.brokerage,
                 isin=trade.isin,
             ))
+            self._lots_for(symbol).sort(key=lambda lot:lot.buy_date)
             return None
 
         # SELL: FIFO match
@@ -189,7 +217,7 @@ class CapitalGainsEngine:
             sell_price = trade.price
             buy_price = lot.buy_price
             holding_days = (trade.trade_date - lot.buy_date).days
-            term = _classify(holding_days)
+            term = _classify(lot.buy_date,trade.trade_date)
 
             gross_gain = (sell_price - buy_price) * match_qty
             # Brokerage allocated pro-rata to matched quantity
@@ -199,7 +227,7 @@ class CapitalGainsEngine:
 
             # Tax
             if term == "STCG":
-                tax = max(net_gain, 0.0) * STCG_RATE
+                tax = max(net_gain, 0.0) * (STCG_RATE if trade.trade_date>=date(2024,7,23) else .15)
             else:
                 tax = 0.0  # LTCG tax computed at FY level after exemption
             emitted.append(CapitalGain(
@@ -219,7 +247,8 @@ class CapitalGainsEngine:
             ))
             self.gains.append(emitted[-1])
 
-            lot.quantity -= match_qty  # reduce lot remaining
+            lot.brokerage -= lot_brokerage
+            lot.quantity -= match_qty  # reduce lot remaining and its unallocated brokerage
             remaining -= match_qty
             if lot.remaining <= 0:
                 i += 1
@@ -229,8 +258,12 @@ class CapitalGainsEngine:
     def fy_statement(self, fy_label: str) -> FYStatement:
         """Build capital-gains statement for a financial year."""
         fy_start, fy_end = _fy_bounds(fy_label)
+        if fy_start.year==2024:
+            raise ValueError("FY2024-25 spans the 23 July 2024 rate transition. This base estimator does not support that mixed-rate year.")
+        stcg_rate,ltcg_rate,exemption = ((STCG_RATE,LTCG_RATE,LTCG_EXEMPTION) if fy_start.year>=2025 else (.15,.10,100000.))
         stmt = FYStatement(
             financial_year=fy_label, fy_start=fy_start, fy_end=fy_end,
+            stcg_rate=stcg_rate,ltcg_rate=ltcg_rate,ltcg_exemption=exemption,
         )
 
         # Gains whose sell date falls in this FY
@@ -238,20 +271,27 @@ class CapitalGainsEngine:
             g for g in self.gains
             if fy_start <= g.sell_date <= fy_end
         ]
-        stmt.gains = sorted(fy_gains, key=lambda g: g.sell_date)
+        stmt.gains = [replace(g) for g in sorted(fy_gains, key=lambda g: g.sell_date)]
 
         stcg_gains = [g for g in stmt.gains if g.term == "STCG"]
         ltcg_gains = [g for g in stmt.gains if g.term == "LTCG"]
 
         stmt.stcg_total = sum(g.net_gain for g in stcg_gains)
-        stmt.stcg_tax = sum(g.tax for g in stcg_gains)
+        stmt.stcg_tax = max(stmt.stcg_total,0.)*stcg_rate
 
-        # LTCG: aggregate net gain, apply 1 lakh exemption, tax at 10% on excess
+        # Aggregate current-year gains and apply the supported FY policy.
         ltcg_net = sum(g.net_gain for g in ltcg_gains)
         stmt.ltcg_total = ltcg_net
-        taxable_ltcg = max(ltcg_net - LTCG_EXEMPTION, 0.0)
-        stmt.ltcg_exemption_used = min(ltcg_net, LTCG_EXEMPTION) if ltcg_net > 0 else 0.0
-        stmt.ltcg_tax = taxable_ltcg * LTCG_RATE
+        # Current-year short-term loss may offset long-term gain, but a
+        # long-term loss cannot offset short-term gain. No carryforward inputs.
+        remaining_ltcg = max(ltcg_net+min(stmt.stcg_total,0.),0.)
+        taxable_ltcg = max(remaining_ltcg-exemption,0.)
+        stmt.ltcg_exemption_used = min(remaining_ltcg,exemption)
+        stmt.ltcg_tax = taxable_ltcg*ltcg_rate
+        for gains,tax in ((stcg_gains,stmt.stcg_tax),(ltcg_gains,stmt.ltcg_tax)):
+            positive=sum(max(g.net_gain,0.) for g in gains)
+            for gain in gains:
+                gain.tax=tax*max(gain.net_gain,0.)/positive if positive else 0.
 
         stmt.total_gain = stmt.stcg_total + stmt.ltcg_total
         stmt.total_tax = stmt.stcg_tax + stmt.ltcg_tax
@@ -264,7 +304,8 @@ def capital_gains_for_trades(
 ) -> FYStatement:
     """Convenience: process a list of trades and return the FY statement."""
     engine = CapitalGainsEngine()
-    for t in trades:
+    _fy_bounds(fy_label)
+    for t in sorted(trades,key=lambda trade:trade.trade_date):
         engine.add_trade(t)
     return engine.fy_statement(fy_label)
 

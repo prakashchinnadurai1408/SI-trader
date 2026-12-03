@@ -391,7 +391,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     models, error = [], str(exc)
                 self.send_json(200, {"models": models, "profiles": profiles(), "error": error,
                                      "providers": [{"id": key, "label": value[0], "endpoint": value[1]} for key, value in PROVIDERS.items()]})
-            elif self.path in ("/api/parameters", "/api/strategy", "/api/strategy-builder", "/api/watchlist", "/api/full-catalogue", "/api/research-committee", "/api/quant-diagnostics", "/api/monthly-comparison", "/api/research-replay", "/api/model-test", "/api/llm-save", "/api/llm-delete", "/api/llm-delete-key", "/api/provider-models"):
+            elif self.path in ("/api/parameters", "/api/strategy", "/api/strategy-builder", "/api/watchlist", "/api/full-catalogue", "/api/individual-stock-score", "/api/research-committee", "/api/quant-diagnostics", "/api/monthly-comparison", "/api/research-replay", "/api/model-test", "/api/llm-save", "/api/llm-delete", "/api/llm-delete-key", "/api/provider-models"):
                 if self.path == "/api/provider-models":
                     self.send_json(200, provider_models(payload))
                     return
@@ -681,6 +681,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 raise ValueError("trades must be a list.")
             trades = []
             for t in trades_raw:
+                if not isinstance(t,dict):
+                    raise ValueError("Each trade must be an object.")
                 td = t.get("trade_date")
                 if isinstance(td, str):
                     td = datetime.fromisoformat(td).date()
@@ -691,12 +693,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 symbol = t.get("symbol")
                 if not isinstance(symbol, str) or not symbol:
                     raise ValueError("symbol required.")
-                side = t.get("side", "BUY").upper()
+                side = t.get("side", "BUY")
+                if not isinstance(side,str):
+                    raise ValueError("side must be BUY or SELL.")
+                side=side.upper()
                 if side not in ("BUY", "SELL"):
                     raise ValueError("side must be BUY or SELL.")
-                quantity = int(t.get("quantity", 0))
-                price = float(t.get("price", 0))
-                brokerage = float(t.get("brokerage", 0))
+                quantity = t.get("quantity", 0)
+                if type(quantity) is not int or any(type(t.get(key,0)) is bool for key in ("price","brokerage")):
+                    raise ValueError("quantity must be an integer and price/brokerage must be numeric.")
+                price = number(t.get("price", 0))
+                brokerage = number(t.get("brokerage", 0))
+                if price is None or brokerage is None:
+                    raise ValueError("price and brokerage must be finite numbers.")
                 trades.append(Trade(
                     trade_date=td, symbol=symbol, side=side,
                     quantity=quantity, price=price, brokerage=brokerage,
@@ -712,6 +721,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 raise ValueError("trades must be a list.")
             trades = []
             for t in trades_raw:
+                if not isinstance(t,dict):
+                    raise ValueError("Each trade must be an object.")
                 td = t.get("trade_date")
                 if isinstance(td, str):
                     td = datetime.fromisoformat(td).date()
@@ -722,12 +733,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 symbol = t.get("symbol")
                 if not isinstance(symbol, str) or not symbol:
                     raise ValueError("symbol required.")
-                side = t.get("side", "BUY").upper()
+                side = t.get("side", "BUY")
+                if not isinstance(side,str):
+                    raise ValueError("side must be BUY or SELL.")
+                side=side.upper()
                 if side not in ("BUY", "SELL"):
                     raise ValueError("side must be BUY or SELL.")
-                quantity = int(t.get("quantity", 0))
-                price = float(t.get("price", 0))
-                brokerage = float(t.get("brokerage", 0))
+                quantity = t.get("quantity", 0)
+                if type(quantity) is not int or any(type(t.get(key,0)) is bool for key in ("price","brokerage")):
+                    raise ValueError("quantity must be an integer and price/brokerage must be numeric.")
+                price = number(t.get("price", 0))
+                brokerage = number(t.get("brokerage", 0))
+                if price is None or brokerage is None:
+                    raise ValueError("price and brokerage must be finite numbers.")
                 trades.append(Trade(
                     trade_date=td, symbol=symbol, side=side,
                     quantity=quantity, price=price, brokerage=brokerage,

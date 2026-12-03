@@ -209,6 +209,8 @@ def passes(key, role, value):
     definition = PARAMETERS[key]
     if key == "promoter_pledging_pct":
         return value <= definition.default_value
+    if key == "liquidity_floor":
+        return value >= definition.default_value
     if key in THRESHOLDS:
         return ((definition.min_value is None or value >= definition.min_value)
                 and (definition.max_value is None or value <= definition.max_value))
@@ -362,7 +364,8 @@ def score_individual_stock(symbol, records, evidence):
     per-parameter outcomes for the stock.
     """
     if not evidence.get("ready"):
-        return {"status": "blocked", "reason": "Catalogue not fully ready"}
+        return {"symbol": symbol, "status": "blocked", "reason": "Catalogue not fully ready",
+                "tradeEligible": False, "complete": evidence.get("complete", 0), "total": len(PARAMETERS)}
 
     param_rows = {row["key"]: row for row in evidence["parameters"]}
     symbol_key = symbol
@@ -381,12 +384,12 @@ def score_individual_stock(symbol, records, evidence):
         lookup_key = "*" if is_market else symbol_key
         record = records.get(key, {}).get(lookup_key)
 
-        if record is None:
+        if record is None or not valid_value(key, definition.role_type, record.get("value")):
             missing_parameters.append(key)
             parameter_outcomes[key] = {
                 "role": definition.role_type.value,
                 "value": None,
-                "outcome": "No data",
+                "outcome": "No validated data",
             }
             continue
 
@@ -403,15 +406,17 @@ def score_individual_stock(symbol, records, evidence):
             if not passes(key, role, value):
                 failed_vetoes.append(key)
         elif role == RoleType.SCORE:
-            within_bounds = ((definition.min_value is None or value >= definition.min_value)
-                             and (definition.max_value is None or value <= definition.max_value))
-            if within_bounds:
-                score_contributions[key] = definition.weight
-                score_total += definition.weight
-            else:
-                score_contributions[key] = 0
+            # Score values are signals, not binary pass/fail bounds. Match the
+            # full-catalogue ranking direction and tie handling. Keep static
+            # catalogue weights explicit; an AI ranking may choose other weights.
+            peers = pd.Series({name: item["value"] for name, item in records[key].items()
+                if valid_value(key, role, item.get("value"))}, dtype=float)
+            percentile = float(peers.rank(pct=True, ascending=key != "pe_ratio_vs_sector")[lookup_key])
+            contribution = percentile * definition.weight
+            score_contributions[key] = contribution
+            score_total += contribution
             score_weight_total += definition.weight
-            outcome = f"Weight {definition.weight}" + (" (scored)" if within_bounds else " (outside bounds)")
+            outcome = f"Peer percentile {percentile * 100:.2f}% · weight {definition.weight}"
         elif role == RoleType.FLAG:
             outcome = "Flagged" if value else "Clear"
         elif role == RoleType.ADVISORY:
@@ -436,6 +441,7 @@ def score_individual_stock(symbol, records, evidence):
         "score": round(score_total, 2),
         "normalized_score": normalized_score,
         "score_weight_total": score_weight_total,
+        "score_basis": "Static catalogue weights applied to peer percentile ranks; not predicted ROI",
         "missing_parameters": missing_parameters,
         "failed_filters": failed_filters,
         "failed_vetoes": failed_vetoes,
