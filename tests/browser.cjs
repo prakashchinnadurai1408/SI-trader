@@ -30,6 +30,21 @@ const assert = require('node:assert/strict');
     await page.getByRole('button',{name:'Open paper dashboard',exact:true}).click();
     await page.getByRole('button',{name:'Weekly',exact:true}).click();
     assert.equal(await page.locator('#weekly-funding').inputValue(),'broker');
+    // Every dashboard menu must render, including empty strategy review entry points.
+    for (const [tab,title] of [['home','Home'],['monthly','Monthly strategy'],['workspace','Strategy workspace'],['feeds','Data feeds'],['portfolio','Portfolio'],['lab','Strategy Lab'],['watchlist','Top 10 watchlist'],['full','Full 48 research'],['committee','Three-agent review'],['execution','Execution'],['weekly','Weekly strategy']]) {
+      if (['lab','watchlist','full','committee','execution'].includes(tab) && !await page.locator(`nav [data-tab="${tab}"]`).isVisible())
+        await page.getByText('Research & execution',{exact:true}).click();
+      await page.locator(`nav [data-tab="${tab}"]`).click();
+      await page.getByRole('heading',{name:title,exact:true,level:1}).waitFor();
+    }
+    await page.route('**/api/research-jobs',route=>route.abort('connectionrefused'));
+    assert(await page.getByRole('button',{name:'Run three-agent strategy review',exact:true}).isEnabled());
+    await page.getByRole('button',{name:'Run three-agent strategy review',exact:true}).click();
+    await page.getByRole('heading',{name:'Three-agent review',level:1,exact:true}).waitFor();
+    await page.getByRole('alert').filter({hasText:'Cannot reach the SI-Trader server'}).waitFor();
+    await page.unroute('**/api/research-jobs');
+    await page.getByRole('button',{name:'Weekly',exact:true}).click();
+
     const failedFundingJob=page.waitForResponse(async r=>r.url().endsWith('/api/research-jobs/status') && (await r.json()).state==='failed');
     const queuedFundingJob=page.waitForResponse(r=>r.url().endsWith('/api/research-jobs'));
     await page.getByRole('button',{name:'Run weekly strategy',exact:true}).click();
@@ -72,22 +87,35 @@ const assert = require('node:assert/strict');
     await page.getByRole('alert').filter({hasText:'Cannot reach the SI-Trader server'}).waitFor();
     assert(await page.getByRole('button',{name:'Run weekly strategy',exact:true}).isEnabled());
     await page.unroute('**/api/research-jobs');
+    await page.locator('#weekly-funding').selectOption('broker');
+    await page.getByRole('button',{name:'Save capital settings',exact:true}).click();
+    await page.locator('#weekly-funding').selectOption('paper');
+    await page.locator('#weekly-paper-capital').fill('400000');
     await page.getByRole('button',{name:'Run weekly strategy',exact:true}).click();
     await page.getByRole('alert').filter({hasText:'The AI provider timed out.'}).waitFor();
+    const visibleRun=await page.evaluate(()=>JSON.parse(localStorage.getItem('si-trader-strategy-config')).execution);
+    assert.equal(visibleRun.funding,'paper');assert.equal(visibleRun.paperCapital,400000);
+
     assert(await page.getByRole('button',{name:'Run weekly strategy',exact:true}).isEnabled());
     const haltResponse = page.waitForResponse(r=>r.url().endsWith('/api/workspace'));
     await page.getByRole('button',{name:'Kill switch',exact:true}).click();
     assert.equal((await (await haltResponse).json()).ledger.halted,true);
     await page.getByRole('button',{name:'Reset kill switch',exact:true}).click();
     await page.getByText('Paper dashboard controls restored.',{exact:true}).waitFor();
+    await page.locator('#weekly-funding').selectOption('broker');
+    await page.getByRole('button',{name:'Save capital settings',exact:true}).click();
     await page.locator('#strategy-agent-auto').check();
+    await page.locator('#weekly-paper-capital').fill('500000');
     let weeklyRuns=0;
     page.on('request',r=>{if(r.url().endsWith('/api/research-jobs')&&r.postDataJSON()?.route==='/api/strategy')weeklyRuns++;});
     const weeklyResponse = page.waitForResponse(async r=>r.url().endsWith('/api/research-jobs/status') && (await r.json()).state === 'succeeded');
-    await page.getByRole('button',{name:'Run weekly strategy',exact:true}).click();
+    await page.getByRole('button',{name:'Run paper strategy',exact:true}).click();
     const weeklyResult = await weeklyResponse;
     assert.equal(weeklyResult.status(),200);
-    assert.equal((await weeklyResult.json()).result.parameterRunReport.total,48);
+    const generatedWeekly=(await weeklyResult.json()).result;
+    assert.equal(generatedWeekly.parameterRunReport.total,48);
+    assert.equal(generatedWeekly.execution.budget,500000);
+    assert.equal(generatedWeekly.funding,'paper');
     await page.getByText('TEST099',{exact:true}).first().waitFor();
     await page.getByRole('alert').filter({hasText:'Fixture optional review timeout.'}).waitFor();
     assert.equal(weeklyRuns,1);
@@ -140,12 +168,12 @@ const assert = require('node:assert/strict');
 
     if (!await page.getByRole('button',{name:'Three-agent review',exact:true}).isVisible())
       await page.getByText('Research & execution',{exact:true}).click();
-    await page.getByRole('button',{name:'Three-agent review',exact:true}).click();
-    await page.locator('#committee-holdings').fill('TEST000');
-    await page.getByRole('button',{name:'Run three-agent review',exact:true}).click();
+    await page.getByRole('button',{name:'Full 48 research',exact:true}).click();
+    await page.getByRole('button',{name:'Run three-agent strategy review',exact:true}).click();
     await page.getByRole('alert').filter({hasText:'Fixture Checker provider timeout.'}).waitFor();
     assert(await page.getByRole('button',{name:'Run three-agent review',exact:true}).isEnabled());
     assert.equal(await page.locator('#committee-evidence-audit').count(),0);
+    await page.locator('#committee-holdings').fill('TEST000');
     await page.getByRole('button',{name:'Run three-agent review',exact:true}).click();
     await page.getByText('Three-agent review complete. Evidence references verified.',{exact:true}).waitFor();
     await page.getByText('Evidence used by Maker, Checker and Umpire',{exact:true}).click();
@@ -156,6 +184,9 @@ const assert = require('node:assert/strict');
     assert(await page.locator('#committee-evidence-audit').innerText().then(text=>text.includes('legal_cases_directors')));
     await page.screenshot({path:'test-results/committee-evidence.png',fullPage:true});
 
+    await page.getByRole('button',{name:'Settings',exact:true}).click();
+    await page.locator('#config').waitFor();
+    await page.getByRole('button',{name:'Back to dashboard',exact:true}).click();
     await page.unroute('**/api/models');
     await page.getByRole('button',{name:'LLM Configuration',exact:true}).click();
     await page.locator('#llm-model').selectOption('fixture');
@@ -223,7 +254,7 @@ const assert = require('node:assert/strict');
     assert.deepEqual(errors,[]);
     mkdirSync('test-results',{recursive:true});
     await page.screenshot({path:'test-results/hosted-signin.png',fullPage:true});
-    console.log('Browser PASS: sign-in, monthly validation, strategy hub -> Arena -> risk plan -> paper fills -> halt/resume, mobile layout, HTTPS hosted sign-in/error/logout.');
+    console.log('Browser PASS: all dashboard menus, empty and saved three-agent reviews, displayed capital and explicit paper runs, sign-in, monthly validation, strategy hub -> Arena -> risk plan -> paper fills -> halt/resume, mobile layout, HTTPS hosted sign-in/error/logout.');
   } finally {
     if(browser) await browser.close();
     server.kill();

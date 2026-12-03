@@ -382,7 +382,7 @@ function weekly() {
     </div>
     <section class="card desk-run">
       <div><h2>Weekly AI strategy</h2><p>${config.model ? escapeHtml(modelLabel(config.model)) + " · " + escapeHtml(source) + " · " + (config.execution.paperAuto ? "Automatic paper fills" : "Preview only") : "Choose a model to run a paper strategy."}</p></div>
-      <form id="strategy"><button ${state.busy || state.halted || !config.model ? "disabled" : ""}>${state.busy ? "Running strategy…" : "Run weekly strategy"}</button></form>
+      <form id="strategy" class="actions"><button ${state.busy || state.halted || !config.model ? "disabled" : ""}>${state.busy ? "Running strategy…" : "Run weekly strategy"}</button>${config.execution.funding === "broker" ? `<button type="button" class="secondary" data-action="run-paper-strategy" ${state.busy || state.halted || !config.model ? "disabled" : ""}>Run paper strategy</button>` : ""}</form>
       <form id="weekly-capital" class="stack">
         <div class="form-grid">
           <label for="weekly-funding">Capital source<select id="weekly-funding" name="funding" ${state.busy ? "disabled" : ""}>
@@ -392,7 +392,7 @@ function weekly() {
           <label for="weekly-paper-capital">Paper capital (₹)<input id="weekly-paper-capital" name="paperCapital" type="number" min="1" max="10000000000" step=".01" required value="${escapeHtml(config.execution.paperCapital)}" ${state.busy ? "disabled" : ""}></label>
         </div>
         <button class="secondary" ${state.busy ? "disabled" : ""}>Save capital settings</button>
-        <p class="note">Applies to your next weekly run. InvestRight cash requires API credentials in the SI-Trader server; signing in to the broker website does not connect its API. Saving does not run a strategy or create fills.</p>
+        <p class="note">Run weekly strategy uses the capital source and budget displayed here and saves them automatically. Run paper strategy explicitly selects paper capital and simulates fills using this budget. InvestRight cash requires API credentials in the SI-Trader server; signing in to the broker website does not connect its API. Saving does not run a strategy or create fills.</p>
       </form>
       ${!config.model ? '<div class="actions"><button class="secondary" data-action="llm-config">Configure LLM</button></div>' : ""}
       ${state.halted ? '<p role="status">Weekly paper runs are paused. Select Reset kill switch to continue.</p>' : ""}
@@ -876,8 +876,9 @@ function strategyAgentOption(tab) {
     <p class="note">Adds provider calls and may take several minutes. The review is advisory and follows the strategy result; it does not change paper fills. Historical reviews use their original result, without current data.</p>
     ${!config.model?'<p class="note">Select a model in LLM Configuration to enable the review.</p>':""}
     <label for="strategy-agent-run">Strategy result to review</label>
-    <select id="strategy-agent-run" ${state.busy||!review.runs.length?"disabled":""}><option value="">${review.runs.length?"Choose a strategy result":"Run a strategy first"}</option>${review.runs.map(run=>`<option value="${escapeHtml(run.id)}" ${review.selected===run.id?"selected":""}>${escapeHtml(run.label)}</option>`).join("")}</select>
-    <div class="actions"><button class="secondary" data-action="review-strategy-result" ${state.busy||!review.selected||!config.model?"disabled":""}>Run three-agent strategy review</button></div>
+    <select id="strategy-agent-run" ${state.busy||!review.runs.length?"disabled":""}><option value="">${review.runs.length?"Choose a strategy result":"No saved strategy result"}</option>${review.runs.map(run=>`<option value="${escapeHtml(run.id)}" ${review.selected===run.id?"selected":""}>${escapeHtml(run.label)}</option>`).join("")}</select>
+    <div class="actions"><button class="secondary" data-action="review-strategy-result" ${state.busy?"disabled":""}>Run three-agent strategy review</button></div>
+    ${!review.runs.length?'<p class="note">No saved strategy result yet. Run review to open a fresh Nifty 100 current-evidence research review without broker funding. This does not review a historical result or create orders.</p>':""}
     <p role="status">${escapeHtml(review.status)}</p>${review.error?`<p class="message error" role="alert">${escapeHtml(review.error)}</p>`:""}
     ${result?`<div id="strategy-agent-result"><p><strong>${escapeHtml(result.strategy)}</strong> · snapshot ${escapeHtml(result.snapshotHash.slice(0,12))} · Research only</p>
       <p>Maker focus: ${escapeHtml(result.maker.focus.join(", "))}</p>
@@ -886,6 +887,60 @@ function strategyAgentOption(tab) {
       <details><summary>Strategy review evidence</summary>${result.agents.map(role=>`<h3>${escapeHtml(role.role)}</h3>${gridTable(["Reference","Result field","Evidence summary"],role.references.map(ref=>[escapeHtml(ref.id),escapeHtml(ref.path),escapeHtml(JSON.stringify(ref.value))]),"")}`).join("")}</details></div>`:""}
   </section>`;
 }
+async function runWeeklyStrategy(fundingOverride = null) {
+  if (state.busy || state.halted || !config.model) return;
+  const capitalForm = document.querySelector("#weekly-capital");
+  const values = capitalForm ? new FormData(capitalForm) : null;
+  const funding = fundingOverride || values?.get("funding") || config.execution.funding;
+  const paperCapital = Number(values?.get("paperCapital") ?? config.execution.paperCapital);
+  if (!["paper", "broker"].includes(funding) || !Number.isFinite(paperCapital) || paperCapital < 1 || paperCapital > 10000000000) {
+    show("Choose a capital source and enter a paper budget between ₹1 and ₹10,000,000,000.", true);
+    return;
+  }
+  const next = {...config, execution: {...config.execution, funding, paperCapital}};
+  try { localStorage.setItem("si-trader-strategy-config", JSON.stringify(next)); }
+  catch { show("The browser could not save your capital settings. Allow site storage and retry.", true); return; }
+  config = next;
+  state.busy = true;
+  show("Fetching NSE data, generating the basket, and sizing it to available cash. Cloud models can take several minutes; keep this page open.");
+  try {
+    const result = await request("/api/strategy", config);
+    if (state.halted) return;
+    state.feedbackTab = "weekly";
+    state.plan = result;
+    state.preferParameterPreview = false;
+    state.parameterReportMessage = "";
+    state.message = result.message || (result.execution.fills.length
+      ? `${result.execution.fills.length} simulated fills. View the fill details in Execution.`
+      : `${result.basket.length} candidates sized. No paper fills recorded.`);
+  } catch (error) {
+    if (!state.halted) {
+      state.message = error.message;
+      state.error = true;
+      state.feedbackCode = error.code || "";
+      state.feedbackTab = "weekly";
+    }
+  } finally {
+    state.busy = false;
+    render();
+  }
+}
+
+async function runCommitteeReview(holdings = []) {
+  if (state.busy || !config.model) return;
+  state.busy = true;
+  state.committee = null;
+  show("Maker, Checker and Umpire are reviewing in sequence. This may take a few minutes.");
+  try {
+    state.committee = await request("/api/research-committee", {model: config.model, objective: config.objective, holdings, quantScenario: state.quantResult?.inputs || null});
+    show(state.committee.agentRunStatus === "skipped" ? state.committee.skipReason : "Three-agent review complete. Evidence references verified.");
+    state.feedbackTab = "committee";
+  } catch (error) {
+    show(error.message, true);
+    state.feedbackTab = "committee";
+  } finally { state.busy = false; render(); }
+}
+
 async function performStrategyReview(tab, runId) {
   const review=reviewState(tab);
   review.result=null; review.error=""; review.status="Maker, Checker and Umpire are reviewing the saved strategy result."; render();
@@ -1261,18 +1316,7 @@ app.addEventListener("submit", async event => {
     }
   } else if (event.target.id === "research-committee" && !state.busy && config.model) {
     const holdings = form.get("holdings").split(",").map(item => item.trim().toUpperCase()).filter(Boolean);
-    state.busy = true;
-    state.committee = null;
-    show("Maker, Checker and Umpire are reviewing in sequence. This may take a few minutes.");
-    try {
-      state.committee = await request("/api/research-committee", {model: config.model, objective: config.objective, holdings, quantScenario: state.quantResult?.inputs || null});
-      show(state.committee.agentRunStatus === "skipped" ? state.committee.skipReason : "Three-agent review complete. Evidence references verified.");
-    } catch (error) {
-      show(error.message, true);
-    } finally {
-      state.busy = false;
-      render();
-    }
+    await runCommitteeReview(holdings);
   } else if (event.target.id === "watchlist" && !state.busy && config.model) {
     state.busy = true;
     state.watchlist = null;
@@ -1383,34 +1427,14 @@ app.addEventListener("submit", async event => {
     state.view = "dashboard";
     show("AI strategy configuration saved.");
   } else if (event.target.id === "strategy" && !state.busy && !state.halted && config.model) {
-    state.busy = true;
-    show("Fetching NSE data, generating the basket, and sizing it to available cash. Cloud models can take several minutes; keep this page open.");
-    try {
-      const result = await request("/api/strategy", config);
-      if (state.halted) return;
-      state.plan = result;
-      state.preferParameterPreview = false;
-      state.parameterReportMessage = "";
-      state.message = result.message || (result.execution.fills.length
-        ? `${result.execution.fills.length} simulated fills. View the fill details in Execution.`
-        : `${result.basket.length} candidates sized. No paper fills recorded.`);
-    } catch (error) {
-      if (!state.halted) {
-        state.message = error.message;
-        state.error = true;
-        state.feedbackCode = error.code || "";
-        state.feedbackTab = "weekly";
-      }
-    } finally {
-      state.busy = false;
-      render();
-    }
+    await runWeeklyStrategy();
   }
 });
 
 app.addEventListener("click", async event => {
   const action = event.target.closest("[data-action]")?.dataset.action;
   switch (action) {
+    case "run-paper-strategy": await runWeeklyStrategy("paper"); break;
     case "use-paper-capital": {
       if (state.busy) break;
       const budget = Number(config.execution.paperCapital);
@@ -1431,7 +1455,14 @@ app.addEventListener("click", async event => {
     }
     case "review-strategy-result": {
       const tab=state.tab, review=reviewState(tab);
-      if (state.busy||!review.selected||!config.model) break;
+      if (state.busy) break;
+      if (!config.model) { state.view="llm"; state.modelDraft=config.model; await loadModels(); break; }
+      if (!review.runs.length) {
+        state.tab="committee"; state.moreLinksOpen=true;
+        await runCommitteeReview();
+        break;
+      }
+      if (!review.selected) { review.error="Choose a saved strategy result."; render(); document.querySelector("#strategy-agent-run")?.focus(); break; }
       state.busy=true;
       try { await performStrategyReview(tab,review.selected); }
       finally { state.busy=false; render(); }
