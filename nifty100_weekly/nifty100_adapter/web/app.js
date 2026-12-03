@@ -27,7 +27,7 @@ const state = {
   view: "signin", busy: false,
   strategyReviews: {},
   halted: sessionStorage.getItem("si-trader-halted") === "true",
-  broker: "Access to be confirmed", message: "", error: false,
+  broker: "Access to be confirmed", message: "", error: false, feedbackCode: "", feedbackTab: "",
 };
 const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
 
@@ -43,10 +43,12 @@ function steps(active) {
 }
 
 function feedback() {
-  if (!state.message) return "";
+  if (!state.message || (state.feedbackTab && (state.view !== "dashboard" || state.feedbackTab !== state.tab))) return "";
   const role = state.error ? "alert" : "status";
   return '<p class="message ' + (state.error ? "error" : "") + '" role="' + role + '">' +
-    escapeHtml(state.message) + '</p>';
+    escapeHtml(state.message) + '</p>' +
+    (state.error && state.feedbackCode === "broker_credentials_missing"
+      ? `<div class="actions"><button type="button" class="secondary" data-action="use-paper-capital" ${state.busy ? "disabled" : ""}>Use paper capital (${cash(config.execution.paperCapital)})</button><p class="note">Saves your paper budget selection. Run the strategy separately when ready.</p></div>` : "");
 }
 
 function signIn() {
@@ -1006,6 +1008,8 @@ function render() {
 function show(message = "", error = false) {
   state.message = message;
   state.error = error;
+  state.feedbackCode = "";
+  state.feedbackTab = "";
   render();
 }
 
@@ -1050,8 +1054,10 @@ async function requestRaw(path, body) {
   }
   if (job.state !== "succeeded") {
     const result = job.result || {};
-    throw new Error((result.error || "Research stopped. Retry or check LLM Configuration.") +
+    const error = new Error((result.error || "Research stopped. Retry or check LLM Configuration.") +
       (result.requestId ? " Reference: " + result.requestId : ""));
+    error.code = result.code;
+    throw error;
   }
   return job.result;
 }
@@ -1070,7 +1076,11 @@ async function directRequest(path, body) {
     if (response.status === 401 && state.hosted && path !== "/api/auth/login") {
       state.view = "signin"; state.snapshot = null; render();
     }
-    if (!response.ok) throw new Error((result.error || "The request failed.") + (result.requestId ? " Reference: " + result.requestId : ""));
+    if (!response.ok) {
+      const error = new Error((result.error || "The request failed.") + (result.requestId ? " Reference: " + result.requestId : ""));
+      error.code = result.code;
+      throw error;
+    }
     return result;
   } catch (error) {
     if (controller?.signal.aborted) throw new Error("Model listing timed out after 25 seconds. Retry or enter the exact model ID.");
@@ -1388,6 +1398,8 @@ app.addEventListener("submit", async event => {
       if (!state.halted) {
         state.message = error.message;
         state.error = true;
+        state.feedbackCode = error.code || "";
+        state.feedbackTab = "weekly";
       }
     } finally {
       state.busy = false;
@@ -1399,6 +1411,24 @@ app.addEventListener("submit", async event => {
 app.addEventListener("click", async event => {
   const action = event.target.closest("[data-action]")?.dataset.action;
   switch (action) {
+    case "use-paper-capital": {
+      if (state.busy) break;
+      const budget = Number(config.execution.paperCapital);
+      if (!Number.isFinite(budget) || budget <= 0 || budget > 10000000000) {
+        state.view = "config";
+        show("Enter and save a valid paper budget before running a strategy.", true);
+        break;
+      }
+      const next = {...config, execution: {...config.execution, funding: "paper"}};
+      try {
+        localStorage.setItem("si-trader-strategy-config", JSON.stringify(next));
+        config = next;
+        show(`Paper capital selected: ${cash(budget)}. Run weekly strategy when ready. No strategy was started.`);
+      } catch {
+        show("The browser could not save your paper funding choice. Allow site storage and retry.", true);
+      }
+      break;
+    }
     case "review-strategy-result": {
       const tab=state.tab, review=reviewState(tab);
       if (state.busy||!review.selected||!config.model) break;

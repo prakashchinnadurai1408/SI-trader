@@ -24,7 +24,7 @@ from .ai_strategy import generate_plan, installed_models, test_model
 from .data.catalogue_evidence import collect_evidence
 from .data.nse_market import load_nifty100
 from .full_catalogue import full_catalogue, readiness, run_report, score_individual_stock
-from .investright import broker_get, holdings_count
+from .investright import broker_get, holdings_count, InvestRightCredentialsMissing
 from .research_committee import build_committee, held_symbols, validate_committee_models
 from .research_watchlist import build_watchlist
 from .strategy_lab import pulse, run_comparison, run_diagnostics, run_replay
@@ -311,6 +311,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_json(429, {"error": str(error)})
         except ProviderUnavailable as error:
             self.send_json(error.status, {"error": str(error), "code": error.code})
+        except InvestRightCredentialsMissing as error:
+            self.send_json(400, {"error": str(error), "code": error.code})
         except (ValueError, OSError) as error:
             self.send_json(400, {"error": str(error)})
         except Exception:
@@ -522,6 +524,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_json(429, {"error": str(error)})
         except ProviderUnavailable as error:
             self.send_json(error.status, {"error": str(error), "code": error.code})
+        except InvestRightCredentialsMissing as error:
+            self.send_json(400, {"error": str(error), "code": error.code})
         except (ValueError, OSError) as error:
             self.send_json(400, {"error": str(error)})
         except Exception:
