@@ -8,11 +8,15 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 
+class InvestRightCredentialsMissing(ValueError):
+    code = "broker_credentials_missing"
+
+
 def broker_get(path):
     api_key = os.environ.get("INVESTRIGHT_API_KEY", "").strip()
     token = os.environ.get("INVESTRIGHT_ACCESS_TOKEN", "").strip()
     if not api_key or not token:
-        raise ValueError(
+        raise InvestRightCredentialsMissing(
             "InvestRight API credentials are missing. For a paper-funded strategy, "
             "select Paper capital on Weekly and save the capital settings. "
             "To use InvestRight cash, set INVESTRIGHT_API_KEY and "
