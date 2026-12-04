@@ -11,6 +11,21 @@ from .llm_connections import chat, profiles, provider_timeout, ProviderTimeout, 
 from .research_jobs import progress
 
 
+def ollama_timeout():
+    """Local inference needs cold-load/prompt headroom on CPU-only hosts."""
+    raw = os.environ.get("SI_TRADER_OLLAMA_TIMEOUT_SECONDS")
+    if raw is None:
+        # Preserve an explicitly configured shared limit for existing installs.
+        return provider_timeout() if "SI_TRADER_LLM_TIMEOUT_SECONDS" in os.environ else 900
+    try:
+        seconds = int(raw)
+    except ValueError:
+        raise ValueError("SI_TRADER_OLLAMA_TIMEOUT_SECONDS must be an integer from 30 to 1800.") from None
+    if not 30 <= seconds <= 1800:
+        raise ValueError("SI_TRADER_OLLAMA_TIMEOUT_SECONDS must be an integer from 30 to 1800.")
+    return seconds
+
+
 def ollama(path, payload=None):
     if payload and isinstance(payload.get("model"), str) and payload["model"].startswith("profile:"):
         if path != "/api/chat":
@@ -20,7 +35,7 @@ def ollama(path, payload=None):
     if base.scheme not in ("http", "https") or not base.hostname or base.username or base.password or base.query or base.fragment or base.path not in ("", "/"):
         raise ValueError("SI_TRADER_OLLAMA_URL must be an HTTP(S) origin without credentials or a path.")
     client = http.client.HTTPSConnection if base.scheme == "https" else http.client.HTTPConnection
-    timeout = provider_timeout() if payload is not None else 10
+    timeout = ollama_timeout() if payload is not None else 10
     if payload is not None:
         progress("Waiting for local AI model", model=payload.get("model"), providerTimeoutSeconds=timeout)
     connection = client(base.hostname, base.port, timeout=timeout)
