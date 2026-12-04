@@ -262,7 +262,7 @@ def review_agents(frame, evidence, records, models, objective, holdings, quantit
                  "properties": {**schema["properties"], "evidence_refs": {**OBJECT,
                      "required": symbols, "properties": {symbol: {"type": "string", "enum": options}
                         for symbol, options in reference_options.items()}}}},
-                context_window=32768, max_output=1200)
+                context_window=32768, max_output=1200, compact_evidence=True)
             references = response.get("evidence_refs")
             if isinstance(references, dict):
                 if set(references) != set(symbols) or any(references[symbol] not in reference_options[symbol] for symbol in symbols):
