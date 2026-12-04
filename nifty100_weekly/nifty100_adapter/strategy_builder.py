@@ -35,13 +35,64 @@ TILTS = {
 }
 
 
-def agent(models, instructions, evidence, schema, *, context_window=4096, max_output=450):
+def compact_committee_evidence(evidence):
+    """Intern repeated provenance and missing sets without dropping observations.
+
+    The full, dated bundle remains server-owned for citation validation/audits.
+    Reference IDs are unchanged, so compact prompts cannot create new citations.
+    """
+    result = dict(evidence)
+    provenance, missing = {}, {}
+    def intern(table, value, prefix):
+        key = json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":"))
+        if key not in table:
+            table[key] = prefix + str(len(table))
+        return table[key]
+    refs = {}
+    for reference, observation in evidence.get("source_evidence", {}).items():
+        metadata = {key: value for key, value in observation.items()
+                    if key not in ("symbol", "parameter", "value")}
+        refs[reference] = [observation["value"], intern(provenance, metadata, "P")]
+    result["source_evidence"] = refs
+    result["source_evidence_columns"] = ["value", "provenance_id"]
+    result["source_provenance"] = {identifier: json.loads(value) for value, identifier in provenance.items()}
+    result["reference_format"] = "S:<symbol> is market_snapshot; E:<symbol>:<parameter> is a parameter observation. * is market-wide."
+    for field in ("candidates", "stocks"):
+        if field not in evidence:
+            continue
+        rows = []
+        for original in evidence[field]:
+            row = dict(original)
+            for key in ("missing_parameter_keys", "missing_risk_keys"):
+                if key in row:
+                    row[key] = intern(missing, row[key], "M")
+            rows.append(row)
+        result[field] = rows
+    result["missing_sets"] = {identifier: json.loads(value) for value, identifier in missing.items()}
+    return result
+
+
+def agent(models, instructions, evidence, schema, *, context_window=4096, max_output=450, compact_evidence=False):
+    if compact_evidence:
+        evidence = compact_committee_evidence(evidence)
+        instructions += (" Compact evidence is lossless: source_evidence rows follow source_evidence_columns. "
+            "Resolve provenance_id through source_provenance for dates, sources and methods. "
+            "Resolve missing_parameter_keys and missing_risk_keys IDs through missing_sets. "
+            "Cite original S:/E: reference IDs, never P/M IDs. Missing sets remain unknown risks.")
+    content = json.dumps(evidence, allow_nan=False, separators=(",", ":"))
+    if compact_evidence:
+        # Reserve schema/output space and avoid allocating 32K context for a small
+        # request on a memory-constrained Ollama host. Never shrink below the
+        # conservative UTF-8 byte budget; larger evidence retains the full window.
+        budget = (len(content.encode()) + len(instructions.encode()) + len(json.dumps(schema).encode())) // 2 + max_output + 512
+        context_window = min(context_window, max(4096, ((budget + 1023) // 1024) * 1024))
+        progress("Preparing compact agent evidence", promptBytes=len(content.encode()), contextWindow=context_window)
     payload = {
         "stream": False, "think": False, "format": schema,
         "options": {"temperature": 0.2, "num_ctx": context_window, "num_predict": max_output},
         "messages": [
             {"role": "system", "content": instructions},
-            {"role": "user", "content": json.dumps(evidence, allow_nan=False)},
+            {"role": "user", "content": content},
         ],
     }
     if isinstance(models, list):
