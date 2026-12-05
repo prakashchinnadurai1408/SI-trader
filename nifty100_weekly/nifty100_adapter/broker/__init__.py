@@ -12,6 +12,7 @@ from ._init_ import (
     Position, Margin, PortfolioSnapshot, BrokerAdapter,
     Exchange, AssetClass,
 )
+from .nse_mcp_adapter import NSEMCAdapter
 
 try:
     from .openalgo_adapter import OpenAlgoAdapter
@@ -40,4 +41,5 @@ __all__ = [
     "Exchange", "AssetClass",
     "OpenAlgoAdapter", "KiteConnectAdapter", "FenixAdapter",
     "PaperBrokerAdapter",
+    "NSEMCAdapter",
 ]
