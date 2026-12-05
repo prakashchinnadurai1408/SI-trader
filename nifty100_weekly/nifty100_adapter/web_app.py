@@ -34,7 +34,7 @@ from .trading_workspace import ENDPOINTS, affordable_candidates, broker_snapshot
 
 from .broker import (
     BrokerConfig, BrokerPlatform, PaperBrokerAdapter,
-    KiteConnectAdapter, OpenAlgoAdapter, FenixAdapter,
+    KiteConnectAdapter, OpenAlgoAdapter, FenixAdapter, NSEMCAdapter,
     OrderRequest, OrderSide, OrderType, ProductType,
 )
 from .options import black_scholes, build_option_chain, payoff, implied_volatility
@@ -242,6 +242,53 @@ class DashboardHandler(BaseHTTPRequestHandler):
             })
             return
 
+        if subpath == "nse-mcp-quote":
+            broker = self._get_broker()
+            if not isinstance(broker, NSEMCAdapter):
+                raise ValueError("NSE MCP adapter not connected. POST /api/broker/connect with platform=nse_mcp first.")
+            symbol = payload.get("symbol")
+            if not isinstance(symbol, str) or not symbol:
+                raise ValueError("Provide a valid NSE symbol.")
+            quote = broker.get_quote(symbol)
+            self.send_json(200, {"symbol": symbol, "quote": quote})
+            return
+
+        if subpath == "nse-mcp-historical":
+            broker = self._get_broker()
+            if not isinstance(broker, NSEMCAdapter):
+                raise ValueError("NSE MCP adapter not connected. POST /api/broker/connect with platform=nse_mcp first.")
+            symbol = payload.get("symbol")
+            if not isinstance(symbol, str) or not symbol:
+                raise ValueError("Provide a valid NSE symbol.")
+            interval = payload.get("interval", "day")
+            from_date = payload.get("from_date", "")
+            to_date = payload.get("to_date", "")
+            data = broker.get_historical_data(symbol, interval, from_date, to_date)
+            self.send_json(200, {"symbol": symbol, "interval": interval, "data": data})
+            return
+
+        if subpath == "nse-mcp-tools":
+            broker = self._get_broker()
+            if not isinstance(broker, NSEMCAdapter):
+                raise ValueError("NSE MCP adapter not connected. POST /api/broker/connect with platform=nse_mcp first.")
+            tools = broker.list_tools()
+            self.send_json(200, {"tools": tools})
+            return
+
+        if subpath == "nse-mcp-call":
+            broker = self._get_broker()
+            if not isinstance(broker, NSEMCAdapter):
+                raise ValueError("NSE MCP adapter not connected. POST /api/broker/connect with platform=nse_mcp first.")
+            tool_name = payload.get("tool")
+            if not isinstance(tool_name, str) or not tool_name:
+                raise ValueError("Provide a valid tool name.")
+            arguments = payload.get("arguments", {})
+            if not isinstance(arguments, dict):
+                raise ValueError("arguments must be a JSON object.")
+            result = broker.call_tool(tool_name, arguments)
+            self.send_json(200, {"tool": tool_name, "result": result})
+            return
+
         self.send_error(404)
 
 
@@ -350,8 +397,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     if snapshot["funds"].get("value") is None:
                         raise ValueError("InvestRight returned no recognizable funds balance. Check the API session and funds response.")
                     self.send_json(200, {"connected": True, "platform": "investright", "mode": "READ_ONLY", "liveEnabled": False, "snapshot": snapshot})
+                elif platform == "nse_mcp":
+                    with self.server.broker_lock:
+                        adapter = self.server.broker_adapter
+                        if not isinstance(adapter, NSEMCAdapter) or not adapter.is_connected():
+                            adapter = NSEMCAdapter(BrokerConfig(platform=BrokerPlatform.ZERODHA_KITE, base_url="https://mcp.nseindia.in/cmmkt/mcp"))
+                            if not adapter.connect():
+                                raise ValueError("NSE MCP connection failed. Check network access to https://mcp.nseindia.in/cmmkt/mcp")
+                            self.server.broker_adapter = adapter
+                    self.send_json(200, {"connected": True, "platform": "nse_mcp", "mode": "READ_ONLY",
+                        "message": "NSE MCP market data connected. Read-only: no order placement.",
+                        "tools": [t.get("name") for t in adapter.list_tools()] if hasattr(adapter, 'list_tools') else []})
                 else:
-                    raise ValueError("Choose paper or the read-only InvestRight connection.")
+                    raise ValueError("Choose paper, nse_mcp, or the read-only InvestRight connection.")
             elif self.path.startswith("/api/broker/"):
                 # All execution handlers use only the paper adapter and the shared halt gate.
                 with self.server.workspace.lock:

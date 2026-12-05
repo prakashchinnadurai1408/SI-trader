@@ -33,11 +33,16 @@ try:
 except Exception:  # pragma: no cover - optional dependency
     PaperBrokerAdapter = None
 
+try:
+    from .nse_mcp_adapter import NSEMCAdapter
+except Exception:  # pragma: no cover - optional dependency
+    NSEMCAdapter = None
+
 __all__ = [
     "OrderSide", "OrderType", "ProductType", "OrderStatus", "BrokerPlatform",
     "BrokerConfig", "OrderRequest", "OrderResponse", "Order", "Trade",
     "Position", "Margin", "PortfolioSnapshot", "BrokerAdapter",
     "Exchange", "AssetClass",
     "OpenAlgoAdapter", "KiteConnectAdapter", "FenixAdapter",
-    "PaperBrokerAdapter",
+    "PaperBrokerAdapter", "NSEMCAdapter",
 ]
