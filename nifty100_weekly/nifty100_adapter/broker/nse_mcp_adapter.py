@@ -43,8 +43,8 @@ class NSEMCAdapter(BrokerAdapter):
 
     Connects to https://mcp.nseindia.in/cmmkt/mcp and exposes NSE market data
     through the BrokerAdapter interface. Read-only: order placement is not
-    supported through this adapter (read-only market data). Use the paper
-    broker adapter for order simulation.
+    supported through this adapter. Use the paper broker adapter for order
+    simulation.
     """
 
     def __init__(self, config: BrokerConfig):
@@ -79,7 +79,6 @@ class NSEMCAdapter(BrokerAdapter):
 
         try:
             with urllib.request.urlopen(req, timeout=self.config.api_timeout) as resp:
-                # Capture session ID from response headers
                 session_id = resp.headers.get("Mcp-Session-Id")
                 if session_id and not self._session_id:
                     self._session_id = session_id
@@ -87,7 +86,6 @@ class NSEMCAdapter(BrokerAdapter):
 
                 raw = resp.read().decode("utf-8")
 
-            # Parse SSE or plain JSON response
             if raw.startswith("data: "):
                 raw = raw.split("data: ", 1)[1].strip()
 
@@ -120,10 +118,8 @@ class NSEMCAdapter(BrokerAdapter):
             "clientInfo": {"name": "si-trader", "version": "1.0.0"},
         })
 
-        # Send initialized notification
         self._mcp_request("notifications/initialized", notification=True)
 
-        # Discover tools
         tools_result = self._mcp_request("tools/list")
         if tools_result and "tools" in tools_result:
             for tool in tools_result["tools"]:
