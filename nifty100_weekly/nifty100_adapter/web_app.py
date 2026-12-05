@@ -37,6 +37,7 @@ from .broker import (
     KiteConnectAdapter, OpenAlgoAdapter, FenixAdapter,
     OrderRequest, OrderSide, OrderType, ProductType,
 )
+from .broker.nse_mcp_adapter import NSEMCAdapter, NSEMCAdapterError
 from .options import black_scholes, build_option_chain, payoff, implied_volatility
 from .realtime import PriceRegistry, intraday_scan
 from .tax import capital_gains_for_trades, Trade
@@ -111,6 +112,48 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not isinstance(adapter, PaperBrokerAdapter):
             raise ValueError("This server supports paper order execution only.")
         return adapter
+
+    def _handle_nse_mcp(self, payload):
+        """Market data has its own connection; it never replaces paper execution."""
+        action = self.path.removeprefix("/api/broker/").replace("nse-mcp/", "nse-mcp-", 1)
+        adapter = self.server.nse_mcp_adapter
+        if action in ("disconnect", "nse-mcp-disconnect"):
+            if adapter:
+                adapter.disconnect()
+            self.server.nse_mcp_adapter = None
+            self.send_json(200, {"connected": False, "platform": "nse_mcp"})
+            return
+        if not isinstance(adapter, NSEMCAdapter) or not adapter.is_connected():
+            raise ValueError("Connect platform=nse_mcp before requesting NSE market data.")
+        if action == "nse-mcp-tools":
+            self.send_json(200, {"tools": adapter.list_tools(), "mode": "READ_ONLY", "liveEnabled": False})
+            return
+        if action == "nse-mcp-call":
+            name, arguments = payload.get("tool"), payload.get("arguments", {})
+            if not isinstance(name, str) or not name or not isinstance(arguments, dict):
+                raise ValueError("Provide a discovered tool name and a JSON arguments object.")
+            self.send_json(200, {"tool": name, "result": adapter.call_tool(name, arguments)})
+            return
+        symbol = payload.get("symbol")
+        if not isinstance(symbol, str) or not re.fullmatch(r"[A-Z0-9][A-Z0-9&._-]{0,29}", symbol):
+            raise ValueError("Provide a valid NSE symbol.")
+        if action == "nse-mcp-quote":
+            self.send_json(200, {"symbol": symbol, "quote": adapter.get_quote(symbol)})
+        elif action == "nse-mcp-historical":
+            interval = payload.get("interval", "day")
+            start, end = payload.get("from_date", ""), payload.get("to_date", "")
+            if not isinstance(interval, str) or not 1 <= len(interval) <= 32:
+                raise ValueError("Provide a valid historical interval.")
+            if any(not isinstance(value, str) for value in (start, end)):
+                raise ValueError("Historical dates must be ISO date strings.")
+            if start: date.fromisoformat(start)
+            if end: date.fromisoformat(end)
+            if start and end and start > end:
+                raise ValueError("Historical start must not follow end.")
+            self.send_json(200, {"symbol": symbol, "interval": interval,
+                "data": adapter.get_historical_data(symbol, interval, start, end)})
+        else:
+            raise ValueError("Unknown NSE MCP endpoint.")
 
     def _handle_broker_subpath(self, payload):
         subpath = self.path[len("/api/broker/"):]
@@ -333,7 +376,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.send_json(200, scenario(payload))
             elif self.path == "/api/broker/connect":
                 platform = payload.get("platform", "paper")
-                if platform == "paper":
+                if platform == "nse_mcp":
+                    config = BrokerConfig(platform=BrokerPlatform.PAPER, base_url=payload.get("base_url", ""))
+                    candidate = NSEMCAdapter(config)
+                    with self.server.nse_mcp_lock:
+                        adapter = self.server.nse_mcp_adapter
+                        if adapter is None or not adapter.is_connected():
+                            adapter = candidate
+                            if not adapter.connect():
+                                raise NSEMCAdapterError(adapter.last_error or "NSE MCP connection failed.")
+                            self.server.nse_mcp_adapter = adapter
+                        self.send_json(200, {"connected": True, "platform": "nse_mcp", "mode": "READ_ONLY",
+                            "account_id": adapter.account_id, "liveEnabled": False, "tools": adapter.list_tools()})
+                elif platform == "paper":
                     ledger = self.server.workspace.dispatch({"action": "status"})["ledger"]
                     with self.server.broker_lock:
                         adapter = self.server.broker_adapter
@@ -351,7 +406,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         raise ValueError("InvestRight returned no recognizable funds balance. Check the API session and funds response.")
                     self.send_json(200, {"connected": True, "platform": "investright", "mode": "READ_ONLY", "liveEnabled": False, "snapshot": snapshot})
                 else:
-                    raise ValueError("Choose paper or the read-only InvestRight connection.")
+                    raise ValueError("Choose paper, nse_mcp, or the read-only InvestRight connection.")
+            elif (self.path.startswith(("/api/broker/nse-mcp-", "/api/broker/nse-mcp/"))
+                  or (self.path == "/api/broker/disconnect" and payload.get("platform") == "nse_mcp")):
+                with self.server.nse_mcp_lock:
+                    self._handle_nse_mcp(payload)
             elif self.path.startswith("/api/broker/"):
                 # All execution handlers use only the paper adapter and the shared halt gate.
                 with self.server.workspace.lock:
@@ -520,6 +579,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 })
             else:
                 self.send_error(404)
+        except NSEMCAdapterError as error:
+            self.send_json(502, {"error": str(error), "code": "nse_mcp_unavailable"})
         except JobBusy as error:
             self.send_json(429, {"error": str(error)})
         except ProviderUnavailable as error:
@@ -986,6 +1047,8 @@ def create_server(host="127.0.0.1", port=8765, runtime=None):
     server.strategy_reviews = StrategyReviews()
     server.broker_adapter = None
     server.broker_lock = RLock()
+    server.nse_mcp_adapter = None
+    server.nse_mcp_lock = RLock()
     server.price_registry = PriceRegistry()
     server.webhook_store = WebhookStore()
     from .web_workspace import WebWorkspace
